@@ -341,6 +341,13 @@ All actions sit in the menu per set in the overview (A2). Settings are also reac
 > - **A duplicate** of a set starts without earlier versions.
 > - **Markdown export:** "Objections" and "Concerns" sections are left out when empty; a line "N without votes" is added to the result when a proposal got no votes; "All proposals" lists the proposals only, with their own numbers.
 > - **The participant summary screen** is unchanged; the closing overview is for the presenter.
+>
+> **Changed on 7 Dec 2026 (version 20261207a):**
+> - **Edit is available during voting, not only after the reveal.** In one-at-a-time mode a proposal has **Edit** for as long as it is open for voting, so a text that the discussion already showed needs amending can be fixed before or while people vote. After the reveal the rule below still applies (one or more yellow or red votes).
+> - **Opening Edit holds voting** on that proposal: `session.hold = qid`. Participants see "The presenter is refining this proposal" instead of the choices; Save or Cancel lifts the hold, and so does moving to another question. If the presenter's screen closes during an edit, the presenter view shows "Voting on this proposal is on hold" with **Open voting**.
+> - **Without votes on the current version, Save only replaces the text** (no new version, no history entry). With votes, Save and re-vote works as specified below.
+> - **Saving an unchanged text is the same as Cancel** (open decision 6), instead of the assumption below.
+> - **A yellow or red comment counts only after Submit.** The follow-up box has a **Submit** button (it was "Done"); the text is no longer sent when the participant pauses for 10 seconds, leaves the box or puts the phone away. Until it is submitted the vote does not count as answered, so the presenter does not reveal while someone is still typing.
 
 Applies only to sets of category `consent`, and within those to traffic light questions. Values as today: 1 = green (Consent), 2 = yellow (Zorg), 3 = red (Bezwaar).
 
@@ -789,7 +796,7 @@ Added 20 Nov 2026, after a review of the setup as it stands. Applies to the Fire
   - `answers/{qid}`, `conf/{qid}` and `revs/{qid}` are numbers.
   - `texts/{qid}` is a string of at most 500 characters (the limit of an open answer, `OPEN_MAX`; a follow-up text is shorter).
   - `name` is a string of at most 30 characters; `nameAt` is a number.
-  - `typing/{qid}` is a number, at most one minute ahead of the server's clock: the time a participant last typed in the follow-up box (the presenter shows "still writing" from it).
+  - `typing/{qid}` is a number, at most one minute ahead of the server's clock: the time a participant last typed in the follow-up box (the presenter shows "still writing" from it). The text itself goes to `texts/{qid}` only when the participant taps Submit.
   - Any other field is refused.
 - Before building, compare this list with what the page writes (`stampDoc`, `myVotes`, the heartbeat and the vote actions in `js/app.js`) and add what is missing. A record the rules refuse must never be something the page writes.
 - The page handles a refused write: a participant whose answer is refused because the set just expired gets the expired screen (A7), not a silent loss; any other refusal shows "Your answer could not be saved. Reload the page".

@@ -1107,6 +1107,7 @@ function editDlgHTML(d){ const i=S.cfg.questions.findIndex(x=>x.id===d.qid), qu=
     <div class="controls"><button class="btn primary" data-act="dlgSave">Save</button><button class="btn ghost" data-act="dlgClose">Cancel</button></div>`}`; }
 function saveEditDlg(){ const d=S.ui.dlg, i=S.cfg.questions.findIndex(x=>x.id===d.qid); if(i<0){ closeDlg(); return; }
   const qu=S.cfg.questions[i], el=document.getElementById("dlgText"), text=el?el.value.trim():""; if(!text){ alert("The proposal needs a text."); return; }
+  if(text===tx(qu.text).trim()){ closeDlg(); return; } // no change: like Cancel, the vote goes on (backlog open decision 6)
   if(!hasVotesOn(qu)){ S.ui.dlg=null; const qs=S.cfg.questions.slice(); qs[i]={...qu, text}; setConfig({...S.cfg, questions:qs}); if(S.ses.hold) setSession({hold:null}); else render(); return; } // no votes yet: just the new text
   const wasShown=S.ses.revealed.includes(qu.id), nq=C.editQuestion(qu, text, currentRoundVotes(), namedMode(), Date.now()), qs=S.cfg.questions.slice(); qs[i]=nq;
   const outcome={...(S.ses.outcome||{})}; delete outcome[qu.id]; // the light of the old version no longer stands

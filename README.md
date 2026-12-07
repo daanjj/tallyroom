@@ -83,11 +83,11 @@ In the exports, a CSV cell that starts with `=`, `+`, `-` or `@` gets an apostro
 - `sets/{setId}`: the attributes of a set (`name`, `header`, `accent`, `category`, `named`, `expiresAt`, `joinUrl`, `createdAt`, `updatedAt`) and who it belongs to: `owner` (a uid), `visibility` (`private` or `public`) and `shared` (`{uid: true}` for the users it is shared with). A user's overview is put together from the sets they own, the ones listed in `userSets` and the public ones; an admin reads the whole list.
 - `polls/{setId}/config`: mode, follow-up prompts and the questions.
 - `polls/{setId}/session`: where the session stands (phase, current question, round).
-- `polls/{setId}/votes/{deviceId}`: one record per device (the device id is the uid of its sign-in), so a phone counts once per set. It holds `answers`, `texts` (comments and open answers), `conf` (dilemma confidence), `revs` (which version of an edited proposal an answer is for) and, in a named set, `name`.
+- `polls/{setId}/votes/{deviceId}`: one record per device (the device id is the uid of its sign-in), so a phone counts once per set. It holds `answers`, `texts` (comments and open answers, as submitted), `conf` (dilemma confidence), `revs` (which version of an edited proposal an answer is for), `typing` (when the participant last typed a comment that is not submitted yet) and, in a named set, `name`.
 - `polls/{setId}/shown/{questionId}_{n}`: what the room is shown, written by the presenter's screen: per revealed question, one record per answer (`answers`, and where relevant `texts`, `conf`, `revs`, `name`), with `t` as the order of answering. Empty before a reveal.
 - `polls/{setId}/names/{deviceId}`: in a named set, the name a device uses (`n`, `at`), so names stay unique.
 - `polls/{setId}/actions/{questionId}_{deviceId}_v{version}`: the follow-up action for one remark (`action`, `owner`, `due`, `none`), written by the presenter.
-- Consent sets also use `session.outcome[questionId]` (the light of a proposal as it stood when the presenter left it), `session.revote` (a re-vote in progress) and, on an edited question, `rev` and `history` (earlier texts with their votes and comments).
+- Consent sets also use `session.outcome[questionId]` (the light of a proposal as it stood when the presenter left it), `session.revote` (a re-vote in progress), `session.hold` (the id of a proposal whose voting is on hold while the presenter edits it) and, on an edited question, `rev` and `history` (earlier texts with their votes and comments).
 
 ## Named respondents
 
@@ -103,7 +103,8 @@ With Yes or Random the presenter sees names in front of comments and open answer
 
 In a set of category Consent, traffic light questions are proposals:
 
-- **Edit and vote again**: a revealed proposal with at least one yellow or red vote gets an **Edit** button. Saving a new text starts a new vote on that proposal for everyone; the old text, votes and comments are kept as an earlier version.
+- **Edit**: in one-at-a-time mode a proposal has an **Edit** button for as long as it is open for voting, and after the reveal when it has at least one yellow or red vote. Opening Edit puts voting on hold: participants see "The presenter is refining this proposal" and cannot vote until the presenter saves or cancels. If nobody has voted yet, saving just replaces the text. Otherwise saving starts a new vote on that proposal for everyone (**Save and re-vote**); the old text, votes and comments are kept as an earlier version. Saving an unchanged text is the same as Cancel.
+- **Comments count after Submit**: a yellow or red vote counts once its follow-up text is sent, and that happens only when the participant taps **Submit** under the text box, not when they pause, leave the box or put the phone away. Until then the presenter sees the vote as not yet answered (and "still writing" once the comments are shown), so revealing never shows half a remark. A participant can change a sent comment and submit it again.
 - **Final light**: when the presenter leaves a proposal (Next question or Finish) its light is fixed: red with any red vote, otherwise yellow with any yellow vote, otherwise green.
 - **Closing overview**: after Finish, an Overview tab with every proposal and its light, and a Details tab with the yellow and red proposals, their comments and earlier versions.
 - **Export as Markdown**: the outcome as a structured `.md` file (overview table, details, earlier versions, all proposals), with fixed English headings.
@@ -126,7 +127,7 @@ The question types, as they appear in the JSON import / export:
 - **Scale**: `{"text": "…", "min": 1, "max": 5, "lo": "Strongly disagree", "hi": "Strongly agree"}`. Shows mean, median and spread.
 - **Multiple choice**: `{"text": "…", "options": ["Alex", "Team", "…"]}`. Two to eleven options. The presenter sees per-option counts, the most chosen option (ties are shown) and how many different options were chosen. No mean or median, since the options have no order.
 - **Open**: `{"text": "…", "kind": "open", "maxLen": 500}`. One text box and a Submit button; the presenter sees the number of answers before the reveal and the list of answers after it.
-- **Traffic light** (consent sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"]}`. Green, yellow, red; yellow and red require a written follow-up answer.
+- **Traffic light** (consent sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"]}`. Green, yellow, red; yellow and red require a written follow-up answer, sent with Submit.
 - **Dilemma** (dilemma sets): `{"text": "…", "kind": "dilemma", "options": ["Build", "Buy"], "conf": {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo": "Not at all", "hi": "Very"}}`. A choice between exactly two options plus a confidence rating, sent together; a question with more options is multiple choice. The presenter sees per option the count, the share and the mean confidence, with the confidence distribution inside each bar.
 
 Votes are stored as the option's position (1 = first option), so reordering options after people answered changes what their answers mean. An open answer is stored as text; a dilemma answer as the option's position plus the confidence value.
