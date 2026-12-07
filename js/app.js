@@ -287,7 +287,8 @@ function hostHTML(){
       <div class="controls" style="margin-top:22px">${Q.length?`<button class="btn primary" data-act="start">${cfg.mode==="live"?"Start with question 1":"Open all questions"}</button>`:`<button class="btn primary" data-act="config">Add questions</button>`}${Object.keys(S.votes).length&&!expired()?`<button class="btn ghost" data-act="reset">Clear previous answers</button>`:""}${exportBtns()}${mdBtn()}<button class="btn ghost" data-act="impPick">Open saved results</button><input type="file" id="impFile" accept=".json,application/json" style="display:none"><span class="spacer"></span>${expired()?"":`<button class="btn danger" data-act="hardReset">Reset session</button>`}</div></div>`;
   } else if(ph==="voting" && (cfg.mode==="live" || ses.revote)){
     const qu=Q[ses.current]; const vals=answersFor(qu.id); const revealed=ses.revealed.includes(qu.id), revoteOnly=!!ses.revote && cfg.mode==="batch";
-    main=`<div class="card" style="padding:26px 26px 20px">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>
+    const held = ses.hold===qu.id && !revealed && !(S.ui.dlg && S.ui.dlg.type==="edit");
+    main=`${held?`<div class="banner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px">Voting on this proposal is on hold.</span><button class="btn sm primary" data-act="holdOff">Open voting</button></div>`:""}<div class="card" style="padding:26px 26px 20px">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>
       <div class="progress" style="margin:20px 0 6px"><div class="bar"><i style="width:${joined?Math.round(100*vals.length/joined):0}%"></i></div><b>${vals.length} / ${joined} answered</b></div>${waitingHTML([qu])}</div>
       <div class="card chart">${revealed||ses.showLive ? resultHTML(qu) : `<div class="hidden-note"><div class="pulse"></div><div>Answers are hidden until you reveal them. <span class="meta">${vals.length} in so far.</span></div></div>`}</div>
       ${isTraffic(qu)?trafficTable(Q,qu.id,false):""}${isTraffic(qu)&&(revealed||ses.showLive)?commentsHTML(qu):""}
@@ -330,10 +331,13 @@ function qnumHTML(i, qu){ return `<div class="qnum">Question ${i+1} of ${S.cfg.q
 function waitingHTML(qs){ if(!C.isNamed(namedMode())) return "";
   const w=Object.values(currentRoundVotes()).filter(v=>!qs.every(qu=>validAns(v,qu)!=null)).map(nameLabel); if(!w.length) return "";
   return `<details class="waiting" id="waitBox" ${S.ui.waitOpen?"open":""}><summary>Waiting for ${w.length}</summary><div class="people">${w.map(n=>`<span class="chip">${esc(n)}</span>`).join("")}</div></details>`; }
-/* consent sets: a revealed proposal with at least one yellow or red vote can be rewritten and voted on again */
-function editBtn(qu, revealed){ if(!revealed || !isTraffic(qu) || catNow()!=="consent" || S.review || expired()) return "";
+/* consent sets: a proposal can be rewritten while it is open for voting (voting is held while the presenter edits;
+   once someone has voted, saving starts a re-vote), and after the reveal when it has a yellow or red vote */
+function editBtn(qu, revealed){ if(!isTraffic(qu) || catNow()!=="consent" || S.review || expired()) return "";
   const c=C.trafficCounts(currentRoundVotes(),qu,qu.rev||1);
-  return (c.r>0 || c.y>0) ? `<button class="btn" data-act="qEdit" data-q="${esc(qu.id)}">Edit</button>` : ""; }
+  return (!revealed || c.r>0 || c.y>0) ? `<button class="btn" data-act="qEdit" data-q="${esc(qu.id)}">Edit</button>` : ""; }
+/* someone has picked a light on the current version of this proposal (with or without a finished comment) */
+function hasVotesOn(qu){ return Object.values(currentRoundVotes()).some(v=>Number.isFinite(v&&v.answers?v.answers[qu.id]:undefined) && C.answerIsCurrent(v,qu.id,qu.rev)); }
 const cmLi = c => `<li${c.writing?` class="wr"`:""}>${c.name?`<b>${esc(c.name)}</b> · `:""}${c.writing?"✎ writing…":esc(c.text)}</li>`; // a comment that is being changed shows when it is finished
 const LIGHTS={green:[TL_COLORS[0],"Green"], yellow:[TL_COLORS[1],"Yellow"], red:[TL_COLORS[2],"Red"], none:["var(--line-2)","No votes"]};
 function lightHTML(status){ const m=LIGHTS[status]||LIGHTS.none; return `<span class="light" style="--c:${m[0]}">${m[1]}</span>`; }
@@ -473,23 +477,23 @@ function myText(qu){ const k=txKey(qu.id); return String(S.ui.tx && S.ui.tx[k]!=
    next question. "Update answer" stays where it is, and so does the last question, with "All answered" under it */
 function pqAdvance(qid){ const Q=S.cfg.questions; if(S.ses.phase!=="voting" || S.cfg.mode!=="batch" || S.ses.revote || S.ui.pq==null) return false;
   if(!Q[S.ui.pq] || Q[S.ui.pq].id!==qid || S.ui.pq>=Q.length-1) return false; S.ui.pq++; return true; }
-function needsText(qu,chosen){ return isTraffic(qu) && (chosen===2||chosen===3) && !myText(qu); }
-/* the follow-up text of a yellow or red vote. It is sent when the participant stops typing for FU_IDLE, leaves the box
-   or taps Done; until then the presenter only hears that someone is writing (see TYPING_MS in core.js) */
-const FU_IDLE=10000, FU_PING=5000;
+function needsText(qu,chosen){ return isTraffic(qu) && (chosen===2||chosen===3) && !String(myVotes().texts?.[qu.id]||"").trim(); } // only a submitted comment counts
+/* the follow-up text of a yellow or red vote. It is sent only when the participant taps Submit, so the presenter never
+   reveals half a sentence; until then the presenter only hears that someone is writing (see TYPING_MS in core.js) */
+const FU_PING=5000;
 let typingOff=false, lastPing={};
 function fuState(qid){ const k=txKey(qid), saved=String(myVotes().texts?.[qid]||""), draft = S.ui.tx && S.ui.tx[k]!=null ? S.ui.tx[k] : saved;
   return !draft.trim() ? "req" : (draft===saved ? "sent" : "draft"); }
-function fuNoteText(st){ return st==="req" ? "Required: fill this in to continue to the next question."
-  : st==="draft" ? "Not sent yet. It goes to the presenter when you pause or tap Done."
-  : `Sent to the presenter${C.isNamed(namedMode())?"":", anonymous"}. You can still change it.`; }
+function fuNoteText(st){ return st==="req" ? "Required: fill this in and tap Submit. Your vote counts once you have."
+  : st==="draft" ? "Not sent yet. Tap Submit when you are finished."
+  : `Sent to the presenter${C.isNamed(namedMode())?"":", anonymous"}. You can still change it and submit again.`; }
 function fuNote(qid){ const st=fuState(qid), m=document.getElementById("fus_"+qid), d=document.getElementById("fud_"+qid);
   if(m){ m.textContent=fuNoteText(st); m.classList.toggle("req", st==="req"); } if(d) d.disabled = st!=="draft"; }
 function followUpHTML(qu, chosen){
   if(chosen!==2 && chosen!==3) return "";
   const k=txKey(qu.id), val = S.ui.tx && S.ui.tx[k]!=null ? S.ui.tx[k] : (myVotes().texts?.[qu.id]||""), st=fuState(qu.id);
   return `<div class="tl-fu"><label for="fu_${esc(qu.id)}">${esc(tlPrompt(chosen))}</label><textarea class="tl-fu-in" id="fu_${esc(qu.id)}" data-q="${esc(qu.id)}" maxlength="600" rows="3" placeholder="Type your answer here">${esc(val)}</textarea>
-    <div class="fu-foot"><small id="fus_${esc(qu.id)}" class="${st==="req"?"req":""}" role="status">${esc(fuNoteText(st))}</small><button class="btn sm" id="fud_${esc(qu.id)}" data-act="fuDone" data-q="${esc(qu.id)}" ${st==="draft"?"":"disabled"}>Done</button></div></div>`;
+    <div class="fu-foot"><small id="fus_${esc(qu.id)}" class="${st==="req"?"req":""}" role="status">${esc(fuNoteText(st))}</small><button class="btn sm" id="fud_${esc(qu.id)}" data-act="fuDone" data-q="${esc(qu.id)}" ${st==="draft"?"":"disabled"}>Submit</button></div></div>`;
 }
 /* tell the room that this device is typing, at most once per FU_PING. Under database rules from before this field the
    write is refused: the page then stops sending it and only holds the text back */
@@ -504,7 +508,6 @@ function saveText(qid){ const val=(S.ui.tx||{})[txKey(qid)]; if(val==null || S.r
   delete lastPing[qid];
   const next=C.withoutTyping({...mine, round:S.ses.round, answers:{...mine.answers}, texts:{...(mine.texts||{}),[qid]:val}, t:(same && Number.isFinite(mine.t))?mine.t:Date.now()}, qid);
   putMine(next); write(()=>S.backend.setVotes(S.me.id,next)); fuNote(qid); }
-function flushFu(){ clearTimeout(fuTimer); document.querySelectorAll(".tl-fu-in").forEach(t=>saveText(t.dataset.q)); }
 function commentsHTML(qu, always){
   if(!isTraffic(qu)) return "";
   const live=!S.review && !expired(), now=nowS(), rv=currentRoundVotes();
@@ -547,8 +550,9 @@ function participantHTML(){
     body=`<div class="card big-wait"><div class="pulse"></div><h2 style="font-size:24px">You're in</h2>${C.isNamed(namedMode())&&S.me.name?`<p style="margin:0">You are <b>${esc(S.me.name)}</b>.${namedMode()==="random"?` <span class="meta">This name is shown with your answers instead of your own.</span>`:""}</p>`:""}<p class="meta">Waiting for the presenter to start.${Q.length?` ${Q.length} ${Q.length===1?"question":"questions"} coming up.`:""}</p></div>`;
   } else if(ph==="voting" && (cfg.mode==="live" || ses.revote)){
     const qu=Q[ses.current]; const chosen=mine.answers[qu.id]; const revealed=ses.revealed.includes(qu.id);
-    body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>${revealed?"":scaleHTML(qu,chosen)}</div>
-      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: answer the follow-up question above. Your vote counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
+    if(ses.hold===qu.id && !revealed) body=`<div class="card big-wait"><div class="pulse"></div>${qnumHTML(ses.current,qu)}<h2 style="font-size:24px">The presenter is refining this proposal</h2><p class="meta">Voting opens as soon as the new text is ready.</p></div>`;
+    else body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>${revealed?"":scaleHTML(qu,chosen)}</div>
+      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
   } else if(ph==="voting" && cfg.mode==="batch"){
     /* small phones: one question per screen, at the participant's own pace */
     const ok=Q.map(qu=>validAns(mine,qu)!=null), done=ok.filter(Boolean).length;
@@ -557,7 +561,7 @@ function participantHTML(){
     body=`<div class="progress card" style="padding:14px 18px"><div class="bar"><i style="width:${Math.round(100*done/Q.length)}%"></i></div><b>${done} / ${Q.length}</b></div>
       <div class="card p-q"><div class="qnum">Question ${idx+1} of ${Q.length}</div><div class="qtext">${esc(tx(qu.text))}</div>${scaleHTML(qu,mine.answers[qu.id])}</div>
       <div class="controls" style="justify-content:space-between"><button class="btn" data-act="pqPrev" ${idx===0?"disabled":""}>← Previous</button>${last?"":`<button class="btn ${ok[idx]?"primary":""}" data-act="pqNext" ${ok[idx]?"":"disabled"}>Next →</button>`}</div>
-      ${done===Q.length?`<div class="toast">✓ All ${Q.length} answered. Your answers are saved; you can still go back and change them until the reveal starts.</div>`:(needsText(qu,mine.answers[qu.id])?`<div class="toast wait">Required: answer the follow-up question above. Your vote counts once you have.</div>`:`<div class="toast wait">${Q.length-done} to go. Answers save automatically.</div>`)}`;
+      ${done===Q.length?`<div class="toast">✓ All ${Q.length} answered. Your answers are saved; you can still go back and change them until the reveal starts.</div>`:(needsText(qu,mine.answers[qu.id])?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:`<div class="toast wait">${Q.length-done} to go. Answers save automatically.</div>`)}`;
   } else if(ph==="results"){
     const qu=Q[ses.current];
     body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div><div class="card chart">${resultHTML(qu)}</div>${!isOpen(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">You answered ${esc(optLabel(qu,mine.answers[qu.id]))}${isDilemma(qu)?`, confidence ${esc(mine.conf[qu.id])}`:""}.</div>`:""}`;
@@ -915,7 +919,7 @@ function ask(text, opts){ const o=opts||{}; if(askOpen) askOpen(false);
     el.addEventListener("keydown", e=>{ e.stopPropagation(); if(e.key==="Escape"){ e.preventDefault(); close(false); return; }
       if(e.key==="Tab"){ e.preventDefault(); const bs=[...el.querySelectorAll("button")], i=bs.indexOf(document.activeElement); bs[(i+(e.shiftKey?bs.length-1:1))%bs.length].focus(); } });
     document.body.appendChild(el); el.querySelector(o.danger?'[data-ask="no"]':'[data-ask="yes"]').focus(); }); }
-function closeDlg(){ S.ui.dlg=(S.ui.dlg && S.ui.dlg.back)||null; render(); } // a dialog opened from Settings returns to it
+function closeDlg(){ const held=S.ui.dlg && S.ui.dlg.type==="edit" && S.ses && S.ses.hold; S.ui.dlg=(S.ui.dlg && S.ui.dlg.back)||null; if(held) setSession({hold:null}); else render(); } // a dialog opened from Settings returns to it
 function openSetDlg(id, focus){ const m=id?metaOf(id):null; if(id && !m) return;
   S.ui.dlg={ type:"set", id:id||null, focus:focus||(id?null:"dlgName"), title:id?"Settings of this question set":"New question set", imported:null,
     f: m ? {...m} : {name:"", header:"", accent:C.DEFAULT_ACCENT, category:"generic", named:"no", expiresAt:C.extendedExpiry(Date.now()), joinUrl:""} };
@@ -1097,15 +1101,18 @@ function editDlgHTML(d){ const i=S.cfg.questions.findIndex(x=>x.id===d.qid), qu=
   const blk=(v,list)=>list.length?`<div><h3 style="--c:${TL_COLORS[v-1]}">${esc(tlPrompt(v))} (${list.length})</h3><ul>${list.map(cmLi).join("")}</ul></div>`:"";
   return `<div class="field"><label for="dlgText">Proposal text${rev>1?` (now version ${rev})`:""}</label><textarea id="dlgText" rows="7" style="font-size:17px">${esc(tx(qu.text))}</textarea></div>
     <div class="tl-cm" style="padding:0">${blk(3,red)}${blk(2,yel)}</div>
-    <div class="meta">Saving starts a new vote on this proposal: every participant gets the new text and votes again. The current text, votes and comments are kept as version ${rev}.</div>
-    <div class="controls"><button class="btn primary" data-act="dlgSave">Save and re-vote</button><button class="btn ghost" data-act="dlgClose">Cancel</button></div>`; }
+    ${hasVotesOn(qu) ? `<div class="meta">${S.ses.hold===qu.id?"Voting is on hold until you save or cancel. ":""}Saving starts a new vote on this proposal: every participant gets the new text and votes again. The current text, votes and comments are kept as version ${rev}.</div>
+    <div class="controls"><button class="btn primary" data-act="dlgSave">Save and re-vote</button><button class="btn ghost" data-act="dlgClose">Cancel</button></div>`
+    : `<div class="meta">Nobody has voted on this proposal yet.${S.ses.hold===qu.id?" Voting is on hold until you save or cancel; participants then vote on the text below.":""}</div>
+    <div class="controls"><button class="btn primary" data-act="dlgSave">Save</button><button class="btn ghost" data-act="dlgClose">Cancel</button></div>`}`; }
 function saveEditDlg(){ const d=S.ui.dlg, i=S.cfg.questions.findIndex(x=>x.id===d.qid); if(i<0){ closeDlg(); return; }
   const qu=S.cfg.questions[i], el=document.getElementById("dlgText"), text=el?el.value.trim():""; if(!text){ alert("The proposal needs a text."); return; }
-  const nq=C.editQuestion(qu, text, currentRoundVotes(), namedMode(), Date.now()), qs=S.cfg.questions.slice(); qs[i]=nq;
+  if(!hasVotesOn(qu)){ S.ui.dlg=null; const qs=S.cfg.questions.slice(); qs[i]={...qu, text}; setConfig({...S.cfg, questions:qs}); if(S.ses.hold) setSession({hold:null}); else render(); return; } // no votes yet: just the new text
+  const wasShown=S.ses.revealed.includes(qu.id), nq=C.editQuestion(qu, text, currentRoundVotes(), namedMode(), Date.now()), qs=S.cfg.questions.slice(); qs[i]=nq;
   const outcome={...(S.ses.outcome||{})}; delete outcome[qu.id]; // the light of the old version no longer stands
   S.ui.dlg=null; if(S.ui.tx) Object.keys(S.ui.tx).forEach(k=>{ if(k.indexOf(":"+qu.id)>0) delete S.ui.tx[k]; });
   setConfig({...S.cfg, questions:qs});
-  setSession({phase:"voting", current:i, revealed:S.ses.revealed.filter(x=>x!==qu.id), revote:{qid:qu.id, rev:nq.rev}, outcome, showLive:false}); }
+  setSession({phase:"voting", current:i, revealed:S.ses.revealed.filter(x=>x!==qu.id), revote:{qid:qu.id, rev:nq.rev}, hold:null, outcome, ...(wasShown?{showLive:false}:{})}); }
 let writeChain=Promise.resolve();
 function write(fn){ writeChain = writeChain.then(fn).catch(e=>{ console.warn("write failed",e); if(e&&e.code==="invalid_argument"){ S.ui.readonly=true; render(); } else if(isDenied(e)) onRefused(); }); return writeChain; }
 /* the database rules refused a write (backlog G3). At the expiry moment that is expected: the expired screen follows.
@@ -1115,6 +1122,7 @@ function onRefused(){ const m=S.meta, now=nowS();
   if(S.route==="set" && !S.me.isHost && m && Number.isFinite(m.expiresAt) && m.expiresAt<=now+15000){ setTimeout(render, Math.max(0, m.expiresAt-now)+300); return; }
   S.ui.saveErr = (S.me.isHost && S.ui.view!=="participant") ? "The database refused this change. Reload the page" : "Your answer could not be saved. Reload the page"; render(); }
 function setSession(patch){ const next={...S.ses,...patch}; if(!("revote" in patch) && ("current" in patch || "phase" in patch)) next.revote=null; // moving on ends a re-vote
+  if(!("hold" in patch) && ("current" in patch || "phase" in patch)) next.hold=null; // and a hold on voting
   S.ses=next; render(); if(S.review || expired()) return Promise.resolve(); return write(()=>S.backend.setSession(next)); }
 function setConfig(next){ S.cfg=next; render(); if(S.review || expired()) return Promise.resolve(); return write(()=>S.backend.setConfig(next)); }
 
@@ -1163,7 +1171,7 @@ app.addEventListener("click", e=>{
     case "reload": location.reload(); break;
     case "asParticipant": S.ui.view="participant"; render(); if(S.heartbeat) S.heartbeat(); break;
     case "asHost": S.ui.view=null; render(); break;
-    case "vote": {
+    case "vote": if(S.ses.hold && S.ses.hold===b.dataset.q) break; {
       const qid=b.dataset.q, val=+b.dataset.v; const mine=myVotes(); const texts={...(mine.texts||{})}; if(mine.answers[qid]!==val){ delete texts[qid]; if(S.ui.tx) delete S.ui.tx[txKey(qid)]; }
       let next={...mine, round:S.ses.round, answers:{...mine.answers,[qid]:val}, texts, t:Date.now()};
       if(mine.answers[qid]!==val){ next=C.withoutTyping(next,qid); delete lastPing[qid]; }
@@ -1171,7 +1179,7 @@ app.addEventListener("click", e=>{
       putMine(next); render(); write(()=>S.backend.setVotes(S.me.id,next));
       if(mine.answers[qid]!==val && isTraffic(Q.find(x=>x.id===qid)) && val!==1){ const box=document.getElementById("fu_"+qid); if(box){ box.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"}); try{ box.focus({preventScroll:true}); }catch(e){} } }
       break; }
-    case "fuDone": clearTimeout(fuTimer); saveText(b.dataset.q); render(); break;
+    case "fuDone": saveText(b.dataset.q); render(); break;
     case "openSubmit": { const qid=b.dataset.q, val=String((S.ui.tx||{})[txKey(qid)] ?? "").trim(); if(!val) break; const mine=myVotes();
       const next={...mine, round:S.ses.round, answers:{...mine.answers,[qid]:1}, texts:{...(mine.texts||{}),[qid]:val}, t:Date.now()};
       putMine(next); const moved=!String((mine.texts||{})[qid]||"").trim() && pqAdvance(qid); render(); if(moved) window.scrollTo(0,0); write(()=>S.backend.setVotes(S.me.id,next)); break; }
@@ -1234,7 +1242,9 @@ app.addEventListener("click", e=>{
     case "dlgSave": { const t=S.ui.dlg && S.ui.dlg.type;
       if(t==="edit") saveEditDlg(); else if(t==="link") saveLinkDlg(); else if(t==="assign") saveAssignDlg(); else if(t==="user") saveUserDlg(); else if(t==="userAdd") saveAddUserDlg(); else if(t==="pw") savePwDlg(); else saveSetDlg(); break; }
     /* ---- consent workflow ---- */
-    case "qEdit": { const i=Q.findIndex(x=>x.id===b.dataset.q); if(i<0) break; S.ui.dlg={type:"edit", qid:Q[i].id, title:`Edit proposal ${i+1}`, focus:"dlgText"}; render(); break; }
+    case "qEdit": { const i=Q.findIndex(x=>x.id===b.dataset.q); if(i<0) break; S.ui.dlg={type:"edit", qid:Q[i].id, title:`Edit proposal ${i+1}`, focus:"dlgText"};
+      if(ses.phase==="voting" && !ses.revealed.includes(Q[i].id)) setSession({hold:Q[i].id}); else render(); break; } // nobody votes while the text changes
+    case "holdOff": setSession({hold:null}); break;
     case "closeTab": S.ui.closeTab=v; S.ui.tlPage=0; render(); break;
     case "expMD": exportMD(); break;
     case "expActMD": Object.keys(S.ui.act||{}).forEach(k=>actSave(k,true)); exportActionsMD(); break;
@@ -1275,7 +1285,6 @@ app.addEventListener("change", e=>{ const inp=e.target;
 /* leaving an action field saves it; the list is redrawn once the cursor has landed in the next field */
 app.addEventListener("focusout", e=>{ const t=e.target; if(S.rendering || !t || !t.isConnected || !t.classList || !t.classList.contains("act-in") || t.dataset.f==="none") return;
   const key=t.dataset.key; if(!(S.ui.act||{})[key]) return; actSave(key); setTimeout(renderBg,0); });
-let fuTimer=null;
 app.addEventListener("input", e=>{ const t=e.target; if(t && t.id==="dlgColor"){ markSwatch(); return; }
   if(t && t.classList && t.classList.contains("pw-in")){ pwHints(); return; }
   if(t && t.id==="nameIn"){ S.ui.nameDraft=t.value; return; }
@@ -1285,10 +1294,7 @@ app.addEventListener("input", e=>{ const t=e.target; if(t && t.id==="dlgColor"){
   if(t && t.classList && t.classList.contains("open-in")){ S.ui.tx=S.ui.tx||{}; S.ui.tx[txKey(t.dataset.q)]=t.value; const v=t.value.trim(), btn=document.getElementById("ops_"+t.dataset.q), n=document.getElementById("opn_"+t.dataset.q);
     if(btn) btn.disabled=!v || v===t.dataset.saved; if(n) n.textContent=`${t.value.length} / ${t.maxLength}`; return; }
   if(!t || !t.classList || !t.classList.contains("tl-fu-in")) return;
-  S.ui.tx=S.ui.tx||{}; S.ui.tx[txKey(t.dataset.q)]=t.value; clearTimeout(fuTimer); const qid=t.dataset.q; typingPing(qid); fuNote(qid); fuTimer=setTimeout(()=>saveText(qid), FU_IDLE); });
-document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="hidden") flushFu(); }); // a phone that is put away sends what was typed
-window.addEventListener("pagehide", flushFu);
-app.addEventListener("focusout", e=>{ const t=e.target; if(S.rendering || !t || !t.isConnected) return; if(t.classList && t.classList.contains("tl-fu-in")){ clearTimeout(fuTimer); saveText(t.dataset.q); } });
+  S.ui.tx=S.ui.tx||{}; S.ui.tx[txKey(t.dataset.q)]=t.value; const qid=t.dataset.q; typingPing(qid); fuNote(qid); });
 app.addEventListener("keydown", e=>{ if(e.key==="Enter" && e.target && e.target.id==="nameIn"){ e.preventDefault(); document.querySelector('[data-act="nameSave"]')?.click(); return; }
   if(e.key==="Enter" && e.target && (e.target.id==="siEmail" || e.target.id==="siPass")){ e.preventDefault(); doSignIn(); return; }
   if(e.key==="Enter" && e.target && e.target.id==="shareIn"){ e.preventDefault(); shareAdd(); return; }
