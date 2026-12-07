@@ -226,7 +226,13 @@ function connPill(){ return S.ui.offline ? `<span class="pill warn" title="Tryin
 
 /* ============ rendering ============ */
 const RULES_MSG="The database does not allow reading question sets yet. Add the <b>sets</b> block to the database rules (tallyroom-setup.md, step 1.3) and reload this page.";
-function brand(text){ return `<div class="brand"${VERSION?` title="Tally Room, version ${esc(VERSION)}"`:""}><span class="mark"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14"/>${C.ICON_MARK}</svg></span>${esc(text==null?header():text)}</div>`; }
+/* the logo is always the default purple. For a presenter it is the home button to the overview of question sets;
+   participants (and a presenter viewing as participant) get no link, so they cannot leave the participant screens */
+function brand(text){ const home = S.me.isHost && !(S.route==="set" && S.ui.view==="participant"), ver=VERSION?`, version ${esc(VERSION)}`:"";
+  const svg=`<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14"/>${C.ICON_MARK}</svg>`;
+  const mark = home ? `<a class="mark" href="${esc(urlFor())}" data-act="home" aria-label="Tally Room, back to the question sets" title="Tally Room${ver}. Back to the question sets">${svg}</a>`
+                    : `<span class="mark" title="Tally Room${ver}">${svg}</span>`;
+  return `<div class="brand">${mark}${esc(text==null?header():text)}</div>`; }
 function notice(title, html, pulse){ return `<div class="p-wrap"><div class="topbar">${brand("Tally Room")}</div><div class="card big-wait">${pulse?`<div class="pulse"></div>`:""}${title?`<h2 style="font-size:24px">${esc(title)}</h2>`:""}<p class="meta">${html}</p></div></div>`; }
 let lastHTML=null, typT=null;
 function render(bg){
@@ -1135,6 +1141,8 @@ app.addEventListener("click", e=>{
   if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
   if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
   switch(act){
+    /* the logo: on the overview itself it only shows the question sets again, elsewhere the link goes there */
+    case "home": if(S.route==="home" && !e.metaKey && !e.ctrlKey && !e.shiftKey){ e.preventDefault(); S.ui.homeTab="sets"; S.ui.homeNote=""; S.ui.dlg=null; render(); } break;
     case "mode": setConfig({...S.cfg, mode:v}); break;
     case "start": setSession({phase:"voting", current:0, revealed:[], showLive:false}); break;
     case "startReveal": S.ui.tlPage=0; S.ui.sumSel=null; if(Q.every(isTraffic)) setSession({phase:"summary", current:0, revealed:Q.map(q=>q.id), ...outcomePatch(Q,true)}); else setSession({phase:"results", current:0, revealed:Q.map(q=>q.id)}); break;

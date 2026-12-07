@@ -6,19 +6,19 @@
   --good:#1F7A4D; --good-soft:#DFF3E7; --warn:#9A5B00; --warn-soft:#FBEBD0;
   --shadow:0 1px 2px rgba(30,24,56,.06),0 8px 24px -12px rgba(30,24,56,.18);
   --r1:#E6DEFB; --r2:#D2C5F7; --r3:#BBA9F2; --r4:#A28CEB; --r5:#8A6FE3; --r6:#7256DB; --r7:#5C3FD1; --r8:#4A30B4; --r9:#3B2594; --r10:#2C1B72;
-  --accent-text:var(--accent);
+  --accent-text:var(--accent); --brand:#5A3BD6; --brand-ink:#FFFFFF;
   --display:'Manrope',system-ui,sans-serif; --body:'Source Sans 3',system-ui,sans-serif;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#14111F; --surface:#1E192E; --surface-2:#282240; --ink:#F0ECF9; --ink-2:#B8B0CF; --muted:#7E7699;
-  --line:#2E2745; --line-2:#3E3660; --accent:#A48EF3; --accent-ink:#17122A; --accent-soft:#2A2247;
+  --line:#2E2745; --line-2:#3E3660; --accent:#A48EF3; --accent-ink:#17122A; --accent-soft:#2A2247; --brand:#A48EF3; --brand-ink:#17122A;
   --good:#5ED39A; --good-soft:#173A2A; --warn:#F2B860; --warn-soft:#3A2A10;
   --shadow:0 1px 2px rgba(0,0,0,.4),0 12px 28px -14px rgba(0,0,0,.7);
   --r1:#3A2F66; --r2:#493B80; --r3:#59489A; --r4:#6A57B3; --r5:#7C69C9; --r6:#8F7CDB; --r7:#A391E8; --r8:#B8A8F2; --r9:#CCC0F8; --r10:#E0D8FC;
 }}
 :root[data-theme="dark"]{
   --bg:#14111F; --surface:#1E192E; --surface-2:#282240; --ink:#F0ECF9; --ink-2:#B8B0CF; --muted:#7E7699;
-  --line:#2E2745; --line-2:#3E3660; --accent:#A48EF3; --accent-ink:#17122A; --accent-soft:#2A2247;
+  --line:#2E2745; --line-2:#3E3660; --accent:#A48EF3; --accent-ink:#17122A; --accent-soft:#2A2247; --brand:#A48EF3; --brand-ink:#17122A;
   --good:#5ED39A; --good-soft:#173A2A; --warn:#F2B860; --warn-soft:#3A2A10;
   --shadow:0 1px 2px rgba(0,0,0,.4),0 12px 28px -14px rgba(0,0,0,.7);
   --r1:#3A2F66; --r2:#493B80; --r3:#59489A; --r4:#6A57B3; --r5:#7C69C9; --r6:#8F7CDB; --r7:#A391E8; --r8:#B8A8F2; --r9:#CCC0F8; --r10:#E0D8FC;
@@ -35,8 +35,11 @@ h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;line-height:1.15}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:6px 14px}
 .brand{display:flex;align-items:center;gap:10px;font-family:var(--display);font-weight:800;font-size:18px;letter-spacing:-.01em}
 .brand .mark{width:26px;height:26px;flex:none}
-.brand .mark svg{display:block;width:100%;height:100%;color:var(--accent-ink)}
-.brand .mark rect{fill:var(--accent)}
+/* the logo keeps the default purple whatever the accent of the set (--brand is not in themeCSS) */
+.brand .mark{display:block;border-radius:7px}
+.brand a.mark:hover{filter:brightness(1.08)}
+.brand .mark svg{display:block;width:100%;height:100%;color:var(--brand-ink)}
+.brand .mark rect{fill:var(--brand)}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);font-size:14px;font-weight:600;font-family:var(--display)}
 .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .pill.live .dot{background:var(--good);box-shadow:0 0 0 3px color-mix(in srgb,var(--good) 25%,transparent)}
