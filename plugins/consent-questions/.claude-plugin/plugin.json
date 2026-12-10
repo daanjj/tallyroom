@@ -1,0 +1,5 @@
+{
+ "name": "consent-questions",
+ "description": "Create a Tallyroom questions file (JSON) for a consent round from a list of questions, one per line, ready to import via \"New question set → Create from file\". Use when the user wants to make/convert consent questions or a consent set for Tallyroom.",
+ "version": "0.2.0"
+}
