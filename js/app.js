@@ -344,10 +344,22 @@ function renderBg(){
   if(S.ui.dlg && document.getElementById("dlg")) return;
   if(document.querySelector("details.menu[open]")) return;
   render(true); }
+/* what participants can do now: "open" = they can answer, "closed" = the results of the question on screen are shown and
+   answering it is closed, "summary", "lobby" */
+const STATE_LABEL={open:"Collecting answers", closed:"Showing results", summary:"Summary", lobby:"Lobby"};
+function phaseState(){ const ses=S.ses, Q=(S.cfg&&S.cfg.questions)||[], qu=Q[ses.current];
+  if(ses.phase==="voting") return (S.cfg.mode==="batch" && !ses.revote) || !qu || !ses.revealed.includes(qu.id) ? "open" : "closed";
+  return ses.phase==="results" ? "closed" : ses.phase==="summary" ? "summary" : "lobby"; }
+/* jump straight to a question (one question at a time, and the results) */
+function qJumpHTML(){ const Q=S.cfg.questions; if(Q.length<3) return "";
+  return `<select id="qJump" class="q-jump" aria-label="Go to question">${Q.map((qu,i)=>`<option value="${i}" ${i===S.ses.current?"selected":""}>${i+1}. ${esc(tx(qu.text).slice(0,60))}${S.ses.revealed.includes(qu.id)?" ✓":""}</option>`).join("")}</select>`; }
+/* answering a question again after its results were shown: one question at a time reopens the question on screen,
+   "answer all first" reopens every question (answers given so far stay) */
+function reopenBtn(){ return `<button class="btn" data-act="reopen" title="${S.cfg.mode==="live"?"Hide the results of this question again and let participants answer it":"Hide the results again and let participants answer all questions"}">Reopen for answers</button>`; }
 function topbar(rightHTML){
-  const ph=S.ses.phase; const live = ph!=="lobby";
+  const ph=S.ses.phase, st=phaseState();
   return `<div class="topbar">${brand()}
-    <div class="controls">${rightHTML||""}${connPill()}<span class="pill ${live?"live":""}"><span class="dot"></span>${S.cfg.mode==="live"?"One at a time":"All first, then reveal"}</span></div></div>`;
+    <div class="controls">${rightHTML||""}${connPill()}<span class="pill ${st==="open"?"live":""}" title="${st==="open"?"Participants can answer now":st==="closed"?"Results are shown; participants cannot answer this question":""}"><span class="dot"></span>${S.cfg.mode==="live"?"One at a time":"All first, then reveal"}${ph==="lobby"?"":` · <b>${STATE_LABEL[st]}</b>`}</span></div></div>`;
 }
 function expiredBanner(){ if(!expired()) return "";
   return `<div class="banner" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px">Expired on ${esc(fmtDate(S.meta.expiresAt))}. Participants can no longer answer and this screen is read-only; results and exports still work.</span><button class="btn sm" data-act="setExtend" data-id="${esc(S.setId)}">Extend 3 days</button></div>`; }
@@ -372,8 +384,8 @@ function hostHTML(){
       <div class="card chart">${revealed||ses.showLive ? resultHTML(qu) : `<div class="hidden-note"><div class="pulse"></div><div>Answers are hidden until you reveal them. <span class="meta">${vals.length} in so far.</span></div></div>`}</div>
       ${isTraffic(qu)?trafficTable(Q,qu.id,false):""}${isTraffic(qu)&&(revealed||ses.showLive)?commentsHTML(qu):""}
       <div class="controls">${revoteOnly?"":`<button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>`}
-        ${revealed?"":`<button class="btn primary" data-act="reveal">Reveal results</button>`}${editBtn(qu,revealed)}
-        ${revoteOnly?`<span class="meta">Everyone is voting again on this proposal. Reveal to return to the results.</span>`:(ses.current<Q.length-1?`<button class="btn ${revealed?"primary":""}" data-act="next">Next question →</button>`:`<button class="btn ${revealed?"primary":""}" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`)}
+        ${revealed?(revoteOnly?"":reopenBtn()):`<button class="btn primary" data-act="reveal">Reveal results</button>`}${editBtn(qu,revealed)}
+        ${revoteOnly?`<span class="meta">Everyone is voting again on this proposal. Reveal to return to the results.</span>`:(ses.current<Q.length-1?`<button class="btn ${revealed?"primary":""}" data-act="next">Next question →</button>`:`<button class="btn ${revealed?"primary":""}" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`)}${revoteOnly?"":qJumpHTML()}
         <span class="spacer"></span><label class="meta" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="showLive" data-act="showLive" ${ses.showLive?"checked":""}> show answers as they come in</label></div>`;
   } else if(ph==="voting" && cfg.mode==="batch"){
     const done = Object.values(currentRoundVotes()).filter(v=>Q.every(qu=>validAns(v,qu)!=null)).length;
@@ -390,7 +402,7 @@ function hostHTML(){
       <div class="card chart">${resultHTML(qu)}</div>
       ${isTraffic(qu)?trafficTable(Q,qu.id,true)+commentsHTML(qu):""}
       <div class="controls"><button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>
-        ${editBtn(qu,true)}${ses.current<Q.length-1?`<button class="btn primary" data-act="next">Next question →</button>`:`<button class="btn primary" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`}</div>`;
+        ${editBtn(qu,true)}${ses.current<Q.length-1?`<button class="btn primary" data-act="next">Next question →</button>`:`<button class="btn primary" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`}${qJumpHTML()}<span class="spacer"></span>${expired()||S.review?"":reopenBtn()}</div>`;
   } else if(ph==="summary" && hasConsent()){
     main=closingHTML();
   } else if(ph==="summary"){
@@ -1269,8 +1281,8 @@ app.addEventListener("click", e=>{
   const act=b.dataset.act, v=b.dataset.v, id=b.dataset.id, ses=S.ses, Q=S.cfg?S.cfg.questions:[];
   const menu=b.closest("details.menu"); if(menu) menu.removeAttribute("open");
   /* an expired set is read-only: paging through results stays local, nothing that changes the room is allowed */
-  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
-  if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
+  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit","reopen","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
+  if(S.review && ["reopen","reset","hardReset","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
   switch(act){
     /* the logo: on the overview itself it only shows the question sets again, elsewhere the link goes there */
     case "home": if(S.route==="home" && !e.metaKey && !e.ctrlKey && !e.shiftKey){ e.preventDefault(); S.ui.homeTab="sets"; S.ui.homeNote=""; S.ui.dlg=null; render(); } break;
@@ -1278,9 +1290,11 @@ app.addEventListener("click", e=>{
     case "start": setSession({phase:"voting", current:0, revealed:[], showLive:false}); break;
     case "startReveal": S.ui.tlPage=0; S.ui.sumSel=null; if(Q.every(isTraffic)) setSession({phase:"summary", current:0, revealed:Q.map(q=>q.id), ...outcomePatch(Q,true)}); else setSession({phase:"results", current:0, revealed:Q.map(q=>q.id)}); break;
     case "reveal": setSession({revealed:[...new Set([...ses.revealed, Q[ses.current].id])], revote:null, ...(ses.revote && S.cfg.mode==="batch" ? {phase:"results"} : {})}); break; // a re-vote in "answer all first" mode returns to the results
-    case "next": { const c=Math.min(Q.length-1, ses.current+1); setSession({current:c, phase: ses.phase==="results"?"results":"voting", ...outcomePatch([Q[ses.current]])}); break; }
+    case "next": { const c=Math.min(Q.length-1, ses.current+1); setSession({current:c, phase: ses.phase==="results"&&S.cfg.mode!=="live"?"results":"voting", ...outcomePatch([Q[ses.current]])}); break; } // one at a time: a question whose results were not shown yet opens for answers
+    case "reopen": if(S.cfg.mode==="live") setSession({phase:"voting", revealed:ses.revealed.filter(x=>x!==Q[ses.current].id), revote:null});
+      else setSession({phase:"voting", current:0, revealed:[], revote:null}); break;
     case "prev": { const c=Math.max(0, ses.current-1); setSession({current:c}); break; }
-    case "gotoResults": S.ui.tlPage=0; setSession({phase:"results", current:+v||0}); break;
+    case "gotoResults": S.ui.tlPage=0; setSession({phase:S.cfg.mode==="live"?"voting":"results", current:+v||0}); break;
     case "summary": S.ui.sumSel=null; S.ui.tlPage=0; S.ui.closeTab=null; setSession({phase:"summary", ...outcomePatch(Q,true,Q[ses.current])}); break;
     case "tlSel": S.ui.sumSel = (S.ui.sumSel===b.dataset.q) ? null : b.dataset.q; render(); document.getElementById("tl-detail")?.scrollIntoView({behavior:reduced?"auto":"smooth", block:"start"}); break;
     case "lobby": setSession({phase:"lobby", current:0}); break;
@@ -1421,6 +1435,7 @@ app.addEventListener("click", e=>{
 });
 app.addEventListener("change", e=>{ const inp=e.target;
   if(inp && inp.classList && inp.classList.contains("wt-in")){ wtApply(inp); return; }
+  if(inp && inp.id==="qJump"){ const Q=S.cfg.questions, i=clamp(+inp.value||0,0,Q.length-1); if(i!==S.ses.current) setSession({current:i, ...outcomePatch([Q[S.ses.current]])}); return; }
   if(inp && inp.classList && inp.classList.contains("act-in")){ const key=inp.dataset.key;
     if(inp.dataset.f==="none"){ actSet(key,"none",inp.checked); actSave(key); render(); } else { actSet(key,inp.dataset.f,inp.value); actSave(key,true); }
     return; }

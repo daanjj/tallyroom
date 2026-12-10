@@ -353,3 +353,6 @@ a{color:var(--accent-text)}
 .wt-row:focus-within{border-color:var(--accent)}
 .wt-box{display:inline-flex;align-items:center;gap:4px;font-family:var(--display);font-weight:800;font-size:17px;color:var(--ink-2)}
 .wt-in{width:76px;height:44px;padding:0 8px;text-align:right;font:inherit;font-size:20px;color:var(--ink);border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2)}
+/* presenter: jump straight to a question */
+.q-jump{width:auto;max-width:260px;min-height:40px;padding:0 10px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px}
+.pill b{font-weight:800;color:var(--ink)}
