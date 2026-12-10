@@ -4,7 +4,7 @@ const C=window.TRCore, B=window.TRBackend;
 /* the version of the page is the ?v= number behind the file names in index.html, which is raised with every release.
    It shows when the pointer rests on the logo, and as a faint line under the overview */
 const VERSION=(()=>{ try{ const m=/[?&]v=([\w.-]+)/.exec(document.currentScript.src||""); return m?m[1]:""; }catch(e){ return ""; } })();
-const { clamp, fmt, tx, normOptions, isTraffic, isOpen, isDilemma, kindOf, isOpt, optLabel, q, exportQ, stats, hasAnswers, validAns, normSession, csvToQuestions, TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, DEFAULT_SESSION } = C;
+const { clamp, fmt, tx, normOptions, isTraffic, isOpen, isDilemma, isRanker, isVoter, kindOf, isOpt, optLabel, q, exportQ, stats, hasAnswers, validAns, normSession, csvToQuestions, TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, DEFAULT_SESSION } = C;
 const tlPrompt = v => C.followUp(S.cfg, v);
 const qColor = (qu,i,n) => (isTraffic(qu) && TL_COLORS[i]) ? TL_COLORS[i] : rampColor(i,n);
 const qInk = (qu,i,n) => isTraffic(qu) ? (i===1?"#1E1838":"#FFFFFF") : selInk(i,n);
@@ -121,7 +121,54 @@ function chartHTML(qu, vals, opts={}){
   <div class="strip">${strip.join("")}</div>`;
 }
 /* the result of one question, whatever its kind */
-function resultHTML(qu){ return isOpen(qu) ? openAnswersHTML(qu) : isDilemma(qu) ? dilemmaChartHTML(qu) : chartHTML(qu, answersFor(qu.id)); }
+function resultHTML(qu){ return isOpen(qu) ? openAnswersHTML(qu) : isDilemma(qu) ? dilemmaChartHTML(qu) : isRanker(qu) ? rankChartHTML(qu) : isVoter(qu) ? voteChartHTML(qu) : chartHTML(qu, answersFor(qu.id)); }
+const isList = qu => isRanker(qu) || isVoter(qu); // answered with a list (an order, or votes per item) instead of one value
+/* ranker: two views of the same rankings. First the items by average position (1 = top), then per item how often it was put
+   on each position, as a heat map: one dark block in a row means the room agrees on its place, colour spread over the row
+   means opinions differ. The label at the end of each row says the same in a word (see agreementOf in core.js) */
+const AGREE={agree:"Agreed", mixed:"Mixed", split:"Divided"};
+function rankChartHTML(qu){
+  const rs=C.rankStats(currentRoundVotes(),qu), n=rs.n, k=rs.k;
+  const top=n?rs.items.filter(it=>it.mean===rs.items[0].mean).map(it=>it.label):[];
+  const head=`<div class="chart-head">
+    <div class="hero"><span class="num">${n}</span><span class="den">${n===1?"ranking":"rankings"}</span></div>
+    <div class="stat"><span class="v" style="font-size:17px;max-width:360px">${n?esc(top.length>1?"Tie: "+top.join(" · "):top[0]):"–"}</span><span class="l">ranked highest</span></div>
+    <div class="stat" title="Kendall's W: 100% when everyone gave the same order, 0% when there is no shared order at all"><span class="v">${rs.W==null?"–":Math.round(rs.W*100)+"%"}</span><span class="l">agreement on the order</span></div>
+  </div>`;
+  if(!n) return head+`<div class="empty">No answers yet.</div><ol class="rk-plain">${qu.options.map(o=>`<li>${esc(tx(o))}</li>`).join("")}</ol>`;
+  let place=0;
+  const bars=rs.items.map((it,j)=>{ if(j===0 || it.mean!==rs.items[j-1].mean) place=j+1;
+    const w=k>1?Math.max(3,Math.round(100*(k-it.mean)/(k-1))):100;
+    return `<div class="dl-row"><div class="dl-lab"><b>${place}</b>${esc(it.label)}</div><div class="dl-track"><div class="dl-bar" style="width:${w}%"><i style="--c:var(--accent);flex-grow:1"></i></div></div>
+      <div class="dl-num">${fmt(it.mean,1)}<small> average</small><span>${it.pos[0]}× on top</span></div></div>`; }).join("");
+  const cols=Array.from({length:k},(_,p)=>`<th scope="col">${p+1}</th>`).join("");
+  const rows=rs.items.map(it=>`<tr><th scope="row">${esc(it.label)}</th>${it.pos.map((c,p)=>{ const step=c?clamp(1+Math.round(9*c/n),1,10):0;
+      return `<td${c?` class="on" style="--c:var(--r${step});--t:${step>=5?"var(--surface)":"var(--ink)"}"`:""} title="${c} of ${n} put this on position ${p+1}">${c||""}</td>`; }).join("")}<td class="ag"><span class="agc ${it.agreement}">${AGREE[it.agreement]}</span></td></tr>`).join("");
+  return `${head}
+    <h3 class="rk-h">By average position <small>a longer bar is higher on average</small></h3><div class="dl">${bars}</div>
+    <h3 class="rk-h">Where each item was put <small>number of people per position, 1 = top</small></h3>
+    <div class="hm-wrap"><table class="hm" style="--k:${k}"><thead><tr><th></th>${cols}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="meta hm-note">Darker means more people. A row with one dark block: the room agrees on that item's place. Colour spread over the row: opinions differ.</p>`;
+}
+/* voter: the items with the most votes first; equal votes share a place */
+function voteChartHTML(qu){
+  const vs=C.voteStats(currentRoundVotes(),qu), n=vs.n, most=Math.max(1,...vs.items.map(it=>it.votes));
+  const top=n?vs.items.filter(it=>it.place===1).map(it=>it.label):[];
+  /* one dot per vote, the same size in every row so rows compare at a glance; fewer votes give bigger dots, and many votes
+     wrap onto more lines instead of running off the screen */
+  const d=most<=10?24:most<=20?18:most<=40?13:most<=80?10:most<=160?8:6;
+  const rows=vs.items.map(it=>{ const c=it.place===1&&it.votes?"var(--accent)":"var(--r5)"; let dots="";
+    for(let j=0;j<it.votes;j++) dots+=`<i style="--i:${Math.min(j,40)}"></i>`;
+    return `<div class="dl-row${it.votes?"":" zero"}"><div class="dl-lab"><b>${it.place}</b>${esc(it.label)}</div><div class="vd" style="--d:${d}px;--c:${c}" title="${it.votes} ${it.votes===1?"vote":"votes"}">${dots}</div>
+      <div class="dl-num">${it.votes}<small> · ${vs.total?Math.round(100*it.votes/vs.total):0}%</small>${qu.multi?`<span>from ${it.people} ${it.people===1?"person":"people"}</span>`:""}</div></div>`; }).join("");
+  return `<div class="chart-head">
+    <div class="hero"><span class="num">${n?vs.items[0].votes:"–"}</span><span class="den">/ ${vs.total||"–"} votes</span></div>
+    <div class="stat"><span class="v" style="font-size:17px;max-width:360px">${n?esc(top.length>1?"Tie: "+top.join(" · "):top[0]):"–"}</span><span class="l">most votes</span></div>
+    <div class="stat"><span class="v">${n}</span><span class="l">${n===1?"person":"people"} voted · ${qu.votes||C.VOTES_DEFAULT} each</span></div>
+  </div>${n?"":`<div class="empty">No answers yet.</div>`}<div class="dl">${rows}</div>`;
+}
+/* what this participant answered, in words */
+function myListWords(qu, mine){ return isRanker(qu) ? "Your ranking: "+C.rankingWords(qu, C.rankingOf(mine,qu)) : "Your votes: "+C.ballotWords(qu, C.ballotOf(mine,qu)); }
 function openAnswersHTML(qu){
   const list=Object.values(currentRoundVotes()).filter(v=>validAns(v,qu)!=null).sort((a,b)=>(a.t||0)-(b.t||0)).map(v=>({text:String(v.texts[qu.id]).trim(), ...(C.isNamed(namedMode())?{name:nameLabel(v)}:{})}));
   return `<div class="chart-head"><div class="hero"><span class="num">${list.length}</span><span class="den">${list.length===1?"answer":"answers"}</span></div></div>
@@ -146,10 +193,12 @@ function dilemmaChartHTML(qu){
 }
 function sumNote(r){ const qu=r.qu;
   if(isOpen(qu)) return "open question";
+  if(isRanker(qu)){ const rs=C.rankStats(currentRoundVotes(),qu); return `ranker, ${qu.options.length} items${rs.n?` · on top: ${esc(rs.items[0].label)} (average ${fmt(rs.items[0].mean)})`:""}`; }
+  if(isVoter(qu)){ const vs=C.voteStats(currentRoundVotes(),qu); return `voter, ${qu.votes||C.VOTES_DEFAULT} votes each${vs.n?` · most votes: ${esc(vs.items[0].label)} (${vs.items[0].votes})`:""}`; }
   if(isDilemma(qu)){ const ds=C.dilemmaStats(currentRoundVotes(),qu); return `dilemma, ${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))} · mean confidence ${fmt(ds.mean)}`:""}`; }
   return isOpt(qu) ? `${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))}`:""}` : `scale ${qu.min}–${qu.max}`; }
-function sumScore(r){ if(!r.st.n || isOpen(r.qu)) return -1; return isOpt(r.qu) ? r.st.counts[r.st.mode]/r.st.n : r.st.mean/r.qu.max; }
-function sumMetric(r){ if(!r.st.n) return "–"; if(isOpen(r.qu)) return `${r.st.n}<small> ${r.st.n===1?"answer":"answers"}</small>`; return isOpt(r.qu) ? `${r.st.counts[r.st.mode]}<small> /${r.st.n}</small>` : `${fmt(r.st.mean)}<small> /${r.qu.max}</small>`; }
+function sumScore(r){ if(!r.st.n || isOpen(r.qu) || isList(r.qu)) return -1; return isOpt(r.qu) ? r.st.counts[r.st.mode]/r.st.n : r.st.mean/r.qu.max; }
+function sumMetric(r){ if(!r.st.n) return "–"; if(isOpen(r.qu) || isList(r.qu)) return `${r.st.n}<small> ${r.st.n===1?"answer":"answers"}</small>`; return isOpt(r.qu) ? `${r.st.counts[r.st.mode]}<small> /${r.st.n}</small>` : `${fmt(r.st.mean)}<small> /${r.qu.max}</small>`; }
 function trafficTable(Q, curId, allShown, pick){
   const ses=S.ses, rows=Q.map((qu,i)=>({qu,i})).filter(r=>isTraffic(r.qu));
   if(!rows.length) return "";
@@ -163,7 +212,7 @@ function trafficTable(Q, curId, allShown, pick){
     return `<tr class="${qu.id===curId?"cur":""}${pick?" pick":""}"${pick?` data-act="tlSel" data-q="${esc(qu.id)}" title="Show details"`:""}><td class="n">${i+1}</td><td>${esc(tx(qu.text))}</td><td class="r">${cell}</td></tr>`; }).join("");
   return `<div class="card" style="padding:18px 20px"><table class="tl-table"><thead><tr><th>#</th><th>Statement</th><th>${esc(((Q.find(isTraffic)||{}).options||TL_LABELS).join(" / "))}</th></tr></thead><tbody>${body}</tbody></table><div class="tl-pager" hidden></div></div>`;
 }
-function miniStrip(qu, vals){ if(isOpen(qu)) return `<div class="mini" style="visibility:hidden"></div>`;
+function miniStrip(qu, vals){ if(isOpen(qu) || isList(qu)) return `<div class="mini" style="visibility:hidden"></div>`;
   const pts=qu.max-qu.min+1, st=stats(vals,qu.min,qu.max); let s="";
   for(let v=qu.min,i=0;v<=qu.max;v++,i++){ const c=st.counts?.[v]||0; if(c) s+=`<i style="--c:${qColor(qu,i,pts)};flex:${c}"></i>`; }
   return `<div class="mini">${s}</div>`;
@@ -267,6 +316,7 @@ function render(bg){
 }
 /* background updates (votes, session, reconnects, resize) must not rebuild a form or an open menu */
 function renderBg(){
+  if(rkDrag){ rkDrag.pending=true; return; } // redrawing would drop the item from under the finger; it redraws when it is let go
   if(S.ui.configOpen && document.getElementById("modal")) return;
   if(S.ui.dlg && document.getElementById("dlg")) return;
   if(document.querySelector("details.menu[open]")) return;
@@ -463,10 +513,34 @@ function dilemmaInputHTML(qu){ const d=dlDraft(qu), m=myVotes(), cf=qu.conf||C.D
     <div class="dl-conf">${esc(tx(cf.text))}</div>
     <div class="scale" style="margin-top:8px;grid-template-columns:repeat(${cpts>6?Math.ceil(cpts/2):cpts},minmax(0,1fr))">${cb}</div><div class="scale-ends"><span>${esc(tx(cf.lo))}</span><span>${esc(tx(cf.hi))}</span></div>
     <div class="controls" style="margin-top:16px"><button class="btn primary" data-act="dlSubmit" data-q="${esc(qu.id)}" ${ready&&(dirty||!saved)?"":"disabled"}>${saved?"Update answer":"Submit"}</button>${saved&&dirty?`<small style="color:var(--warn);font-weight:700">Changed, not sent yet.</small>`:""}</div>`; }
-function answerHint(qu){ return isOpen(qu) ? "Type your answer and tap Submit." : isDilemma(qu) ? "Choose an option and your confidence, then tap Submit." : isOpt(qu) ? "Tap an option to answer." : "Tap a number to answer."; }
+/* ranker: the order is changed on this device (drag, or the arrows) and sent with Submit */
+function rkDraft(qu){ const d=(S.ui.rk||{})[txKey(qu.id)]; if(d && d.length===qu.options.length) return d;
+  const saved=C.rankingOf(myVotes(),qu); return saved ? saved.slice() : qu.options.map((_,i)=>i+1); }
+function rankInputHTML(qu){ const order=rkDraft(qu), saved=C.rankingOf(myVotes(),qu), dirty=!saved || order.join()!==saved.join(), qid=esc(qu.id), n=order.length;
+  const items=order.map((v,p)=>{ const lab=esc(tx(qu.options[v-1]));
+    return `<li class="rk-item" data-v="${v}"><span class="rk-pos">${p+1}</span><span class="rk-lab">${lab}</span>
+      <button class="rk-mv" data-act="rkMove" data-q="${qid}" data-v="${v}" data-d="-1" id="rk_${qid}_${v}_-1" aria-label="Move ${lab} up" ${p===0?"disabled":""}>↑</button><button class="rk-mv" data-act="rkMove" data-q="${qid}" data-v="${v}" data-d="1" id="rk_${qid}_${v}_1" aria-label="Move ${lab} down" ${p===n-1?"disabled":""}>↓</button><span class="rk-grip" title="Drag" aria-hidden="true"></span></li>`; }).join("");
+  return `<p class="meta rk-help">Most important on top. Drag an item by its handle, or use the arrows.</p><ol class="rk-list" data-q="${qid}">${items}</ol>
+    <div class="controls" style="margin-top:16px"><button class="btn primary" data-act="rkSubmit" data-q="${qid}" ${dirty?"":"disabled"}>${saved?"Update ranking":"Submit ranking"}</button>${saved&&dirty?`<small style="color:var(--warn);font-weight:700">Changed, not sent yet.</small>`:""}</div>`; }
+/* voter: votes are given and taken back on this device and sent with Submit, once all of them are used */
+function vtDraft(qu){ const d=(S.ui.vt||{})[txKey(qu.id)]; if(d && d.length===qu.options.length) return d;
+  const saved=C.ballotOf(myVotes(),qu); return saved ? saved.slice() : qu.options.map(()=>0); }
+function voteInputHTML(qu){ const c=vtDraft(qu), saved=C.ballotOf(myVotes(),qu), dirty=!saved || c.join()!==saved.join(), qid=esc(qu.id);
+  const total=qu.votes||C.VOTES_DEFAULT, used=c.reduce((a,b)=>a+b,0), left=total-used;
+  const dots=Array.from({length:total},(_,j)=>`<i class="${j<used?"on":""}"></i>`).join("");
+  const rows=qu.options.map((o,j)=>{ const lab=esc(tx(o)), x=c[j];
+    if(!qu.multi) return `<button class="vt-row vt-tog${x?" on":""}" data-act="vtStep" data-q="${qid}" data-i="${j}" data-d="${x?-1:1}" aria-pressed="${!!x}" ${!x&&!left?"disabled":""}><span class="vt-lab">${lab}</span><span class="vt-check" aria-hidden="true">${x?"✓":""}</span></button>`;
+    return `<div class="vt-row${x?" on":""}"><span class="vt-lab">${lab}</span><span class="vt-ctl"><button data-act="vtStep" data-q="${qid}" data-i="${j}" data-d="-1" aria-label="One vote less for ${lab}" ${x?"":"disabled"}>−</button><b aria-live="polite">${x}</b><button data-act="vtStep" data-q="${qid}" data-i="${j}" data-d="1" aria-label="One vote more for ${lab}" ${left?"":"disabled"}>+</button></span></div>`; }).join("");
+  return `<div class="vt-head"><span><b>${left}</b> of ${total} ${total===1?"vote":"votes"} left</span><span class="vt-dots" aria-hidden="true">${dots}</span></div>
+    <p class="meta rk-help">${qu.multi?"Spread your votes over the items. You can give one item more than one vote.":"Give your votes to the items that matter most, one vote per item."}</p>
+    <div class="vt-list">${rows}</div>
+    <div class="controls" style="margin-top:16px"><button class="btn primary" data-act="vtSubmit" data-q="${qid}" ${!left&&dirty?"":"disabled"}>${saved?"Update votes":"Submit votes"}</button>${left?`<small class="meta">Use all ${total} votes to submit.</small>`:saved&&dirty?`<small style="color:var(--warn);font-weight:700">Changed, not sent yet.</small>`:""}</div>`; }
+function answerHint(qu){ return isRanker(qu) ? "Put the items in order and tap Submit ranking." : isVoter(qu) ? "Give all your votes and tap Submit votes." : isOpen(qu) ? "Type your answer and tap Submit." : isDilemma(qu) ? "Choose an option and your confidence, then tap Submit." : isOpt(qu) ? "Tap an option to answer." : "Tap a number to answer."; }
 function scaleHTML(qu, chosen){
   if(isOpen(qu)) return openInputHTML(qu);
   if(isDilemma(qu)) return dilemmaInputHTML(qu);
+  if(isRanker(qu)) return rankInputHTML(qu);
+  if(isVoter(qu)) return voteInputHTML(qu);
   const pts=qu.max-qu.min+1; let b="";
   if(isOpt(qu)){
     for(let v=qu.min,i=0;v<=qu.max;v++,i++){ b+=`<button data-act="vote" data-q="${esc(qu.id)}" data-v="${v}" class="${chosen===v?"on":""}" style="--c:${qColor(qu,i,pts)};--sel-ink:${qInk(qu,i,pts)}" aria-pressed="${chosen===v}"><b>${v}</b><span>${esc(tx(qu.options[i]))}</span></button>`; }
@@ -558,7 +632,7 @@ function participantHTML(){
     const qu=Q[ses.current]; const chosen=mine.answers[qu.id]; const revealed=ses.revealed.includes(qu.id);
     if(ses.hold===qu.id && !revealed) body=`<div class="card big-wait"><div class="pulse"></div>${qnumHTML(ses.current,qu)}<h2 style="font-size:24px">The presenter is refining this proposal</h2><p class="meta">Voting opens as soon as the new text is ready.</p></div>`;
     else body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>${revealed?"":scaleHTML(qu,chosen)}</div>
-      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
+      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)||isList(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
   } else if(ph==="voting" && cfg.mode==="batch"){
     /* small phones: one question per screen, at the participant's own pace */
     const ok=Q.map(qu=>validAns(mine,qu)!=null), done=ok.filter(Boolean).length;
@@ -570,7 +644,7 @@ function participantHTML(){
       ${done===Q.length?`<div class="toast">✓ All ${Q.length} answered. Your answers are saved; you can still go back and change them until the reveal starts.</div>`:(needsText(qu,mine.answers[qu.id])?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:`<div class="toast wait">${Q.length-done} to go. Answers save automatically.</div>`)}`;
   } else if(ph==="results"){
     const qu=Q[ses.current];
-    body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div><div class="card chart">${resultHTML(qu)}</div>${!isOpen(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">You answered ${esc(optLabel(qu,mine.answers[qu.id]))}${isDilemma(qu)?`, confidence ${esc(mine.conf[qu.id])}`:""}.</div>`:""}`;
+    body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div><div class="card chart">${resultHTML(qu)}</div>${isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">${esc(myListWords(qu,mine))}</div>`:""}${!isOpen(qu)&&!isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">You answered ${esc(optLabel(qu,mine.answers[qu.id]))}${isDilemma(qu)?`, confidence ${esc(mine.conf[qu.id])}`:""}.</div>`:""}`;
   } else if(ph==="summary"){
     const rows=Q.map((qu,i)=>({qu,i,st:stats(answersFor(qu.id),qu.min,qu.max)})).sort((a,b)=>sumScore(b)-sumScore(a));
     body=`<div class="card" style="padding:20px"><div class="eyebrow">Summary</div>${rows.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers${isOpt(r.qu)&&r.st.n?` · most chosen: ${esc(optLabel(r.qu,r.st.mode))}`:""}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div></div>`).join("")}</div>`;
@@ -587,6 +661,10 @@ function qFieldsHTML(qu,i,cat){ const k=kindOf(qu), kinds=[...C.catRules(cat).ki
   if(k==="scale") body=scale(qu,"","Scale");
   else if(k==="options") body=opts("Options, one per line (2 to 11)","Option A&#10;Option B&#10;Option C");
   else if(k==="traffic") body=opts("Button labels for green, yellow, red (3 lines, optional)",esc(TL_LABELS.join("\n")).replace(/\n/g,"&#10;"));
+  else if(k==="ranker") body=opts("Items to put in order, one per line (2 to 11)","Item A&#10;Item B&#10;Item C");
+  else if(k==="voter") body=opts("Items to vote on, one per line (2 to 11)","Item A&#10;Item B&#10;Item C")
+    +`<div class="row"><div class="field"><label for="qvn${i}">Votes per participant</label><input type="number" id="qvn${i}" data-q="${i}" data-k="votes" value="${qu.votes||C.VOTES_DEFAULT}" min="1" max="${C.VOTES_MAX}"></div>
+      <div class="field"><label for="qvm${i}">More than one vote on the same item</label><label class="meta" style="display:flex;gap:8px;align-items:center;min-height:40px"><input type="checkbox" id="qvm${i}" data-q="${i}" data-k="multi" ${qu.multi?"checked":""}> Allowed</label></div></div>`;
   else if(k==="open") body=`<div class="row"><div class="field"><label for="qml${i}">Longest answer allowed (characters)</label><input type="number" id="qml${i}" data-q="${i}" data-k="maxLen" value="${qu.maxLen||C.OPEN_MAX}" min="20" max="2000"></div></div>`;
   else if(k==="dilemma"){ const cf=qu.conf||C.DEFAULT_CONF; body=opts("The two options to choose between, one per line (exactly 2)","Option A&#10;Option B")
     +`<div class="field"><label for="qct${i}">Confidence question (answered together with the choice)</label><input type="text" id="qct${i}" data-q="${i}" data-k="ctext" value="${esc(tx(cf.text))}"></div>`+scale(cf,"c","Confidence scale"); }
@@ -602,8 +680,8 @@ function configHTML(){
       <div class="head"><span class="qnum">Question ${i+1}</span><button class="btn sm ghost" data-act="qUp" data-i="${i}" ${i===0?"disabled":""} title="Move up">↑</button><button class="btn sm ghost" data-act="qDown" data-i="${i}" ${i===d.questions.length-1?"disabled":""} title="Move down">↓</button><button class="btn sm danger" data-act="qDel" data-i="${i}">Remove</button></div>
       <textarea data-q="${i}" data-k="text" id="qt${i}" placeholder="Statement or question">${esc(tx(qu.text))}</textarea>
       ${qFieldsHTML(qu,i,cat)}</div>`).join("")}</div>
-    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, traffic or dilemma; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>. Comma or semicolon both work.</div>
-    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"]}. Open: {"text","kind":"open"}. Traffic light: {"text","kind":"traffic"}. Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Types this set does not offer are skipped. With traffic-light questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
+    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, traffic, dilemma, ranker or voter; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>, and for a voter <b>votes</b> and <b>multi</b> (yes to allow more votes on one item). Comma or semicolon both work.</div>
+    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"]}. Open: {"text","kind":"open"}. Traffic light: {"text","kind":"traffic"}. Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Ranker: {"text","kind":"ranker","options":[…]}. Voter: {"text","kind":"voter","options":[…],"votes":3,"multi":false}. Types this set does not offer are skipped. With traffic-light questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
     <div class="meta">Header, colour and expiry date are under Settings in the top bar. Changing a question's scale after people answered keeps their answers; removing a question drops its answers.</div>
     <div class="controls"><button class="btn primary" data-act="cfgSave">Save</button><button class="btn ghost" data-act="cfgClose">Cancel</button></div>
   </div></div>`;
@@ -617,8 +695,9 @@ function readDraftFromDOM(){
   document.querySelectorAll("#modal [data-q][data-k]").forEach(el=>{ const i=+el.dataset.q, qu=d.questions[i]; if(!qu) return; const k=el.dataset.k;
     if(k==="options"){ qu.options=normOptions(el.value); return; }
     if(k==="kind"){ picked[i]=el.value; return; }
+    if(k==="multi"){ qu.multi=el.checked; return; }
     if(CK[k]){ qu.conf={...(qu.conf||C.DEFAULT_CONF), [CK[k]]:(k==="cmin"||k==="cmax")?+el.value:el.value}; return; }
-    qu[k] = (k==="min"||k==="max"||k==="maxLen") ? +el.value : el.value; });
+    qu[k] = (k==="min"||k==="max"||k==="maxLen"||k==="votes") ? +el.value : el.value; });
   d.questions=d.questions.map((qu,i)=>C.shapeQuestion(qu, picked[i]||kindOf(qu)));
 }
 
@@ -950,7 +1029,7 @@ function setDlgHTML(d){ const f={...d.f, ...(d.draft||{})}, isNew=!d.id, acc=C.n
     <div class="field"><label>Accent colour</label><div class="swatches">${C.ACCENT_PRESETS.map(([n,hex])=>`<button type="button" class="sw${hex===acc?" on":""}" data-act="dlgAccent" data-v="${hex}" style="background:${hex}" title="${n}" aria-label="${n}"></button>`).join("")}
       <label class="sw-custom">Other <input type="color" id="dlgColor" value="${acc.toLowerCase()}" aria-label="Pick another accent colour"></label></div></div>
     <div class="field"><label for="dlgCat">Category</label><select id="dlgCat">${C.CATEGORIES.map(c=>`<option value="${c}" ${f.category===c?"selected":""}>${cap(c)}</option>`).join("")}</select>
-      <div class="meta">Decides which question types the set offers. Generic: scale, multiple choice, open. Consent adds the traffic light, Dilemma adds the dilemma question (a choice between two options, plus confidence).</div></div>
+      <div class="meta">Decides which question types the set offers and what "+ Add question" creates. Generic offers every type. The others offer scale, multiple choice and open, plus their own: Consent the traffic light (with editing of proposals and a closing overview), Dilemma the dilemma question (a choice between two options, plus confidence), Ranker the ranker (put items in order), Voter the voter (spread a number of votes over items).</div></div>
     <div class="field"><label for="dlgNamed">Named respondents</label><select id="dlgNamed">${[["no","No: participants answer anonymously"],["yes","Yes: participants type their name"],["random","Random: each participant gets a name such as k1"]].map(([val,l])=>`<option value="${val}" ${(f.named||"no")===val?"selected":""}>${l}</option>`).join("")}</select>
       <div class="meta">With Yes or Random the presenter sees the name with comments and open answers, and in the exports.</div></div>
     ${!isNew && C.canControl(f, meNow()) ? `<div class="field"><label for="dlgVis">Visible to other users</label><select id="dlgVis"><option value="private" ${f.visibility!=="public"?"selected":""}>Private: not listed for other users</option><option value="public" ${f.visibility==="public"?"selected":""}>Public: every user can view the questions and duplicate the set</option></select>
@@ -1081,7 +1160,7 @@ function viewDlgHTML(d){ const m=metaOf(d.id); if(!m) return `<p class="meta">Th
     if(k==="open") return `up to ${qu.maxLen||C.OPEN_MAX} characters`;
     if(k==="scale") return `${qu.min} to ${qu.max}${tx(qu.lo)||tx(qu.hi)?` (${tx(qu.lo)||qu.min} … ${tx(qu.hi)||qu.max})`:""}`;
     const cf=k==="dilemma" ? C.normConf(qu.conf) : null;
-    return (qu.options||[]).map(o=>tx(o)).join(" / ")+(cf?`; confidence ${cf.min} to ${cf.max}`:""); };
+    return (qu.options||[]).map(o=>tx(o)).join(" / ")+(cf?`; confidence ${cf.min} to ${cf.max}`:"")+(k==="voter"?`; ${qu.votes||C.VOTES_DEFAULT} votes each${qu.multi?", more than one per item allowed":", one per item"}`:""); };
   const qs=d.cfg ? d.cfg.questions : null;
   return `<p class="meta" style="margin:0">Read-only${head&&head!==tx(m.name)?` · Header: ${esc(head)}`:""} · ${esc(cap(m.category))} · ${named} · Owner: ${esc(userName(m.owner))}</p>
     ${d.err ? `<div class="banner">The questions of this set could not be read.</div>`
@@ -1138,8 +1217,8 @@ app.addEventListener("click", e=>{
   const act=b.dataset.act, v=b.dataset.v, id=b.dataset.id, ses=S.ses, Q=S.cfg?S.cfg.questions:[];
   const menu=b.closest("details.menu"); if(menu) menu.removeAttribute("open");
   /* an expired set is read-only: paging through results stays local, nothing that changes the room is allowed */
-  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
-  if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
+  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
+  if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
   switch(act){
     /* the logo: on the overview itself it only shows the question sets again, elsewhere the link goes there */
     case "home": if(S.route==="home" && !e.metaKey && !e.ctrlKey && !e.shiftKey){ e.preventDefault(); S.ui.homeTab="sets"; S.ui.homeNote=""; S.ui.dlg=null; render(); } break;
@@ -1197,6 +1276,18 @@ app.addEventListener("click", e=>{
     case "dlSubmit": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const d=dlDraft(qu), mine=myVotes(); if(!Number.isFinite(d.a) || !Number.isFinite(d.c)) break;
       const next={...mine, round:S.ses.round, answers:{...mine.answers,[qu.id]:d.a}, conf:{...(mine.conf||{}),[qu.id]:d.c}, t:Date.now()}; // both parts in one write
       if(S.ui.dl) delete S.ui.dl[txKey(qu.id)];
+      putMine(next); const moved=validAns(mine,qu)==null && pqAdvance(qu.id); render(); if(moved) window.scrollTo(0,0); write(()=>S.backend.setVotes(S.me.id,next)); break; }
+    case "rkMove": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const o=rkDraft(qu).slice(), i=o.indexOf(+v), j=i+(+b.dataset.d);
+      if(i<0 || j<0 || j>=o.length) break; [o[i],o[j]]=[o[j],o[i]]; S.ui.rk=S.ui.rk||{}; S.ui.rk[txKey(qu.id)]=o; render();
+      const f=document.getElementById(`rk_${qu.id}_${v}_${b.dataset.d}`), g=document.getElementById(`rk_${qu.id}_${v}_${-b.dataset.d}`); (f && !f.disabled ? f : g)?.focus(); break; } // the moved item keeps the focus
+    case "vtStep": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const c=vtDraft(qu).slice(), j=+b.dataset.i, d=+b.dataset.d, total=qu.votes||C.VOTES_DEFAULT;
+      const x=(c[j]||0)+d; if(x<0 || (!qu.multi && x>1) || c.reduce((a,y)=>a+y,0)+d>total) break;
+      c[j]=x; S.ui.vt=S.ui.vt||{}; S.ui.vt[txKey(qu.id)]=c; render(); break; }
+    case "rkSubmit": case "vtSubmit": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const mine=myVotes(), key=txKey(qu.id);
+      const val = act==="rkSubmit" ? C.encodeRanking(rkDraft(qu)) : C.encodeBallot(vtDraft(qu));
+      const next={...mine, round:S.ses.round, answers:{...mine.answers,[qu.id]:1}, texts:{...(mine.texts||{}),[qu.id]:val}, t:Date.now()};
+      if(validAns(next,qu)==null) break; // a voter with votes left
+      if(S.ui.rk) delete S.ui.rk[key]; if(S.ui.vt) delete S.ui.vt[key];
       putMine(next); const moved=validAns(mine,qu)==null && pqAdvance(qu.id); render(); if(moved) window.scrollTo(0,0); write(()=>S.backend.setVotes(S.me.id,next)); break; }
     case "config": S.ui.draft=JSON.parse(JSON.stringify(S.cfg)); S.ui.configOpen=true; render(); break;
     case "cfgClose": S.ui.configOpen=false; S.ui.draft=null; S.ui.jsonText=null; S.ui.jsonOpen=false; render(); break;
@@ -1317,7 +1408,29 @@ document.addEventListener("keydown", e=>{ if(!S.me.isHost||S.route!=="set"||S.ui
   if(e.key==="ArrowLeft"){ document.querySelector('[data-act="prev"]:not([disabled])')?.click(); }
   if(e.key===" " ){ const r=document.querySelector('[data-act="reveal"]'); if(r){ e.preventDefault(); r.click(); } } });
 
-/* ============ boot ============ */
+/* ---- ranker: drag an item by its handle (with a mouse: anywhere on the item). The list is reordered on the page while
+   dragging and becomes the draft when the item is let go; nothing is sent before Submit ranking ---- */
+let rkDrag=null;
+app.addEventListener("pointerdown", e=>{ const li=e.target.closest && e.target.closest(".rk-item"); if(!li || rkDrag || e.button>0) return;
+  if(e.target.closest("button") || (e.pointerType!=="mouse" && !e.target.closest(".rk-grip"))) return;
+  e.preventDefault(); const list=li.parentElement;
+  rkDrag={li, list, qid:list.dataset.q, y0:e.clientY, id:e.pointerId}; try{ li.setPointerCapture(e.pointerId); }catch(err){}
+  li.classList.add("drag"); list.classList.add("dragging"); });
+app.addEventListener("pointermove", e=>{ const d=rkDrag; if(!d || e.pointerId!==d.id) return; e.preventDefault();
+  const li=d.li, y=e.clientY, mid=el=>{ const r=el.getBoundingClientRect(); return r.top+r.height/2; };
+  const before=li.offsetTop; let moved=false, guard=20; // a fast move can pass several items at once
+  for(;guard--;){ const prev=li.previousElementSibling, next=li.nextElementSibling;
+    if(next && y>mid(next)){ d.list.insertBefore(next, li); moved=true; }
+    else if(prev && y<mid(prev)){ d.list.insertBefore(li, prev); moved=true; }
+    else break; }
+  if(moved){ d.y0+=li.offsetTop-before; d.list.querySelectorAll(".rk-pos").forEach((el,i)=>{ el.textContent=i+1; }); }
+  li.style.transform=`translateY(${y-d.y0}px)`; });
+function rkDrop(e){ const d=rkDrag; if(!d || (e && e.pointerId!==d.id)) return; rkDrag=null;
+  const qu=S.cfg && S.cfg.questions.find(x=>x.id===d.qid);
+  if(qu){ const o=[...d.list.children].map(x=>+x.dataset.v); S.ui.rk=S.ui.rk||{}; S.ui.rk[txKey(qu.id)]=o; }
+  render(); }
+app.addEventListener("pointerup", rkDrop); app.addEventListener("pointercancel", rkDrop);
+
 /* ============ boot ============ */
 function withTimeout(p, ms){ return Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), ms))]); }
 /* one-off: the poll from before sets existed (MIGRATE_POLL_ID in config.js) gets its record in sets/ */

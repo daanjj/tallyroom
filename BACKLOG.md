@@ -45,6 +45,7 @@ Written 20 Nov 2026 against `index.html` at commit `60459c6`.
 | 13 | H2, H3, H4, H5 | Users, migration, rules and the page, as one release, between sessions |
 | 14 | H6, H7 | Sharing, then the admin screens |
 | 15 | H8, H9 | Onboarding from the page; until then users are added by hand |
+| 16 | B4, B5 | Ranker and voter categories |
 
 ---
 
@@ -1289,6 +1290,33 @@ Added 23 Nov 2026. Applies to the Firebase backend; demo mode (`?demo=1`) keeps 
 - README: "Who may do what" and "Data layout" follow this epic. `tallyroom-setup.md`: the new rules block, the first admin, the upgrade steps of H3, the mail template and password policy of H8. This backlog: status notes per item, and open decision 2 closed.
 
 **Depends on:** each item updates its own part; this item is the final check.
+
+---
+
+## B4, B5: ranker and voter
+
+> **Status: built on 10 Dec 2026**, tried in demo mode with a presenter tab and a participant tab; not yet run against the live database (no rule change needed).
+
+### B4. Ranker — M
+
+**Story.** As a presenter I want participants to put a list of items in order of priority, and see where the room agrees and where it does not.
+
+- New category `ranker` with the kind `ranker`: `{text, kind:"ranker", options[2..11]}`.
+- Participant: the items in a list, dragged by a handle (with a mouse: anywhere on the item) or moved with up/down buttons; **Submit ranking** sends it, **Update ranking** sends a change.
+- Presenter: (1) the items by average position, lowest average on top, equal averages share a place; (2) a heat map item × position with the number of people per cell and a word per item (Agreed / Mixed / Divided: the spread of its positions as a share of the largest spread possible, below 0.3 and below 0.6). The head shows Kendall's W for the room.
+- Stored as `answers[qid] = 1` and `texts[qid] = "3,1,2"` (item numbers, top first); only a full order of all items counts.
+
+### B5. Voter — M
+
+**Story.** As a presenter I want each participant to spread a number of votes over a list of items, so the room's priorities show at a glance.
+
+- New category `voter` with the kind `voter`: `{text, kind:"voter", options[2..11], votes:1..20, multi:boolean}`. With `multi` false, one vote per item at most, and `votes` must be lower than the number of items (the editor refuses otherwise).
+- Participant: − and + per item (or a tick per item when `multi` is false), votes left as dots; **Submit votes** once every vote is used.
+- Presenter: the items sorted by votes, with share of all votes and, with `multi`, from how many people; equal votes share a place.
+- Stored as `answers[qid] = 1` and `texts[qid] = "2,0,1"` (votes per item, in item order).
+- Result shown as one dot per vote; the dot size follows the highest count (24 px up to 10 votes, down to 6 px above 160) and the dots wrap.
+
+**Changed on 10 Dec 2026 (B1):** a Generic set offers every question type, read from `KIND_LABEL` so a type added later is included too. The consent workflow (editing proposals, closing overview, actions) stays with Consent sets.
 
 ---
 

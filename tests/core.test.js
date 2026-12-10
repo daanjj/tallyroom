@@ -387,9 +387,12 @@ test("D1 random names: letter plus one digit, unique within the set", () => {
 const kinds = { scale: () => C.q("S", 1, 5, "", ""), options: () => C.q("O", 1, 2, "", "", ["A", "B"]), open: () => C.qOpen("Open"),
   traffic: () => tl("T"), dilemma: () => C.qDilemma("D", ["A", "B"]) };
 test("B1 category table: which question types each category offers and what '+ Add question' gives", () => {
-  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open"]);
+  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter"]); // every type, also later ones
+  assert.deepEqual(C.catRules("generic").kinds, Object.keys(C.KIND_LABEL));
   assert.deepEqual(C.catRules("consent").kinds, ["scale", "options", "open", "traffic"]);
   assert.deepEqual(C.catRules("dilemma").kinds, ["scale", "options", "open", "dilemma"]);
+  assert.deepEqual(C.catRules("ranker").kinds, ["scale", "options", "open", "ranker"]);
+  assert.deepEqual(C.catRules("voter").kinds, ["scale", "options", "open", "voter"]);
   assert.equal(C.kindOf(C.qNew(C.catRules("generic").add)), "scale");
   assert.equal(C.kindOf(C.qNew(C.catRules("consent").add)), "traffic");
   assert.equal(C.kindOf(C.qNew(C.catRules("dilemma").add)), "dilemma");
@@ -399,8 +402,10 @@ test("B1 category table: which question types each category offers and what '+ A
 test("B1 imports: questions of a type the category lacks are skipped, with a message that says how many and why", () => {
   const all = [kinds.scale(), kinds.traffic(), kinds.traffic(), kinds.dilemma(), kinds.open(), kinds.options()];
   const g = C.filterForCategory("generic", all);
-  assert.deepEqual(g.kept.map(C.kindOf), ["scale", "open", "options"]); assert.deepEqual(g.skipped, { traffic: 2, dilemma: 1 });
-  assert.equal(C.skippedMessage("generic", g.skipped), "2 traffic light questions and 1 dilemma question skipped: that type is not available in a Generic set.");
+  assert.equal(g.kept.length, all.length); assert.deepEqual(g.skipped, {}); // Generic takes every type
+  const r = C.filterForCategory("ranker", all);
+  assert.deepEqual(r.kept.map(C.kindOf), ["scale", "open", "options"]); assert.deepEqual(r.skipped, { traffic: 2, dilemma: 1 });
+  assert.equal(C.skippedMessage("ranker", r.skipped), "2 traffic light questions and 1 dilemma question skipped: that type is not available in a Ranker set.");
   assert.deepEqual(C.filterForCategory("consent", all).skipped, { dilemma: 1 });
   assert.deepEqual(C.filterForCategory("dilemma", all).skipped, { traffic: 2 });
   assert.equal(C.skippedMessage("consent", {}), "");
@@ -408,14 +413,16 @@ test("B1 imports: questions of a type the category lacks are skipped, with a mes
 test("B1 changing category: only when every existing question fits, otherwise it names the questions", () => {
   const qs = [kinds.scale(), kinds.traffic(), kinds.open(), kinds.traffic()];
   assert.deepEqual(C.categoryBlockers("consent", qs), []);
-  assert.deepEqual(C.categoryBlockers("generic", qs), [{ n: 2, kind: "traffic" }, { n: 4, kind: "traffic" }]);
-  assert.equal(C.blockerMessage("generic", C.categoryBlockers("generic", qs)), "This set cannot become Generic: question 2, 4 are traffic light questions. Change or remove them first.");
+  assert.deepEqual(C.categoryBlockers("generic", qs), []); // any set can become Generic
+  assert.deepEqual(C.categoryBlockers("voter", qs), [{ n: 2, kind: "traffic" }, { n: 4, kind: "traffic" }]);
+  assert.equal(C.blockerMessage("voter", C.categoryBlockers("voter", qs)), "This set cannot become Voter: question 2, 4 are traffic light questions. Change or remove them first.");
   assert.match(C.blockerMessage("dilemma", C.categoryBlockers("dilemma", [kinds.traffic()])), /question 1 is a traffic light question/);
 });
 test("B1 CSV import knows the new types", () => {
   const qs = C.csvToQuestions("text,type,options\nWhy?,open,\nWhich way?,dilemma,Left|Right\nVote,traffic,\n");
   assert.deepEqual(qs.map(C.kindOf), ["open", "dilemma", "traffic"]); assert.deepEqual(qs[1].options, ["Left", "Right"]); assert.deepEqual(qs[1].conf, C.DEFAULT_CONF);
-  assert.deepEqual(C.filterForCategory("generic", qs).kept.map(C.kindOf), ["open"]);
+  assert.deepEqual(C.filterForCategory("ranker", qs).kept.map(C.kindOf), ["open"]);
+  assert.deepEqual(C.filterForCategory("generic", qs).kept.map(C.kindOf), ["open", "dilemma", "traffic"]);
 });
 test("editor: changing the type reshapes a question and keeps what carries over", () => {
   const s = C.q("Text", 0, 10, "lo", "hi");
@@ -922,4 +929,68 @@ test("a removed user is remembered by account, and found back by email address",
   assert.equal(C.findFormer(former, "piet@example.COM "), "uidPiet"); assert.equal(C.findFormer(former, "sam@example.com"), "uidSam");
   for (const none of ["nobody@example.com", "odd@example.com", "", null]) assert.equal(C.findFormer(former, none), null, String(none));
   assert.equal(C.findFormer(null, "piet@example.com"), null);
+});
+
+/* ============ ranker and voter ============ */
+test("ranker: only a full order of the items counts, and stats sort by average position", () => {
+  const qu = { ...C.qRanker("Priorities", ["A", "B", "C", "D", "E"]), id: "r1" };
+  const vote = t => ({ round: 1, answers: { r1: 1 }, texts: { r1: t }, t: 1 });
+  assert.equal(C.validAns(vote("1,2,3,4,5"), qu), 1);
+  assert.equal(C.validAns(vote("1,2,3,4"), qu), null);     // an item missing
+  assert.equal(C.validAns(vote("1,1,3,4,5"), qu), null);   // an item twice
+  assert.equal(C.validAns(vote("1,2,3,4,9"), qu), null);   // no such item
+  assert.equal(C.validAns({ round: 1, answers: { r1: 1 } }, qu), null);
+  /* the example: A on 1, 3, 5 = 3.0; B on 3, 2, 2 = 2.33: B above A */
+  const votes = { p1: vote("1,3,2,4,5"), p2: vote("3,2,1,4,5"), p3: vote("4,2,3,5,1") };
+  const rs = C.rankStats(votes, qu);
+  assert.equal(rs.n, 3);
+  const A = rs.items.find(it => it.label === "A"), B = rs.items.find(it => it.label === "B");
+  assert.equal(A.mean, 3); assert.equal(+B.mean.toFixed(2), 2.33);
+  assert.deepEqual(A.pos, [1, 0, 1, 0, 1]);
+  assert.ok(rs.items.indexOf(B) < rs.items.indexOf(A));
+  assert.equal(A.agreement, "split");
+  for (let i = 1; i < rs.items.length; i++) assert.ok(rs.items[i - 1].mean <= rs.items[i].mean);
+  /* everyone the same order: full agreement */
+  const same = C.rankStats({ a: vote("2,1,3,4,5"), b: vote("2,1,3,4,5") }, qu);
+  assert.equal(same.W, 1); assert.equal(same.items[0].label, "B"); assert.equal(same.items[0].agreement, "agree");
+  /* two opposite orders: no shared order */
+  assert.equal(C.rankStats({ a: vote("1,2,3,4,5"), b: vote("5,4,3,2,1") }, qu).W, 0);
+  assert.equal(C.rankingWords(qu, [2, 1, 3, 4, 5]), "1. B; 2. A; 3. C; 4. D; 5. E");
+});
+
+test("voter: all votes used, at most one per item unless allowed, most votes first", () => {
+  const one = { ...C.qVoter("Pick", ["A", "B", "C", "D"], 2, false), id: "v1" };
+  const many = { ...one, multi: true, votes: 3 };
+  const vote = t => ({ round: 1, answers: { v1: 1 }, texts: { v1: t }, t: 1 });
+  assert.equal(C.validAns(vote("1,0,1,0"), one), 1);
+  assert.equal(C.validAns(vote("1,0,0,0"), one), null);   // a vote left
+  assert.equal(C.validAns(vote("2,0,0,0"), one), null);   // twice on one item, not allowed
+  assert.equal(C.validAns(vote("2,0,1,0"), many), 1);
+  assert.equal(C.validAns(vote("2,0,2,0"), many), null);  // one vote too many
+  const vs = C.voteStats({ a: vote("2,0,1,0"), b: vote("0,0,3,0"), c: vote("1,1,1,0") }, many);
+  assert.equal(vs.n, 3); assert.equal(vs.total, 9);
+  assert.deepEqual(vs.items.map(it => [it.label, it.votes, it.people, it.place]), [["C", 5, 3, 1], ["A", 3, 2, 2], ["B", 1, 1, 3], ["D", 0, 0, 4]]);
+  assert.equal(C.ballotWords(many, [2, 0, 1, 0]), "A ×2; C ×1");
+  assert.equal(C.ballotWords(one, [1, 0, 1, 0]), "A; C");
+});
+
+test("ranker and voter: editor checks, files and exports", () => {
+  const probs = C.questionProblems([C.qRanker("x", ["only"]), C.qVoter("y", ["A", "B"], 2, false), C.qVoter("z", ["A", "B"], 5, true)]);
+  assert.equal(probs.length, 2);
+  assert.match(probs[0], /Question 1: add at least two items/);
+  assert.match(probs[1], /Question 2: with one vote per item/);
+  const back = C.qFromObj(C.exportQ(C.qVoter("v", ["A", "B", "C"], 4, true)));
+  assert.equal(back.kind, "voter"); assert.equal(back.votes, 4); assert.equal(back.multi, true);
+  assert.equal(C.qFromObj(C.exportQ(C.qRanker("r", ["A", "B"]))).kind, "ranker");
+  const csv = C.csvToQuestions("text;type;options;votes;multi\nRank;ranker;A|B|C;;\nVote;voter;A|B|C;5;yes");
+  assert.deepEqual(csv.map(q => q.kind), ["ranker", "voter"]); assert.equal(csv[1].votes, 5); assert.equal(csv[1].multi, true);
+  assert.equal(C.kindOf(C.shapeQuestion({ text: "t", options: ["A", "B"] }, "voter")), "voter");
+  /* the results file and CSV */
+  const r = { ...C.qRanker("Rank", ["A", "B", "C"]), id: "r" }, v = { ...C.qVoter("Vote", ["A", "B", "C"], 2, false), id: "v" };
+  const p = C.resultsPayload({ cfg: { questions: [r, v] }, ses: { round: 1 }, now: 1000, meta: { name: "S", category: "ranker" },
+    votes: { x: { round: 1, t: 1, answers: { r: 1, v: 1 }, texts: { r: "2,1,3", v: "0,1,1" } } } });
+  assert.equal(p.questions[0].mostChosen, "B"); assert.equal(p.questions[0].ranking.items[0].option, "B");
+  assert.equal(p.questions[1].voting[0].votes, 1); assert.equal(p.answers[0].texts.r, "2,1,3");
+  const out = C.resultsCSV(p);
+  assert.match(out, /"1\. B; 2\. A; 3\. C"/); assert.match(out, /"B; C"/);
 });

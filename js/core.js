@@ -22,11 +22,13 @@ const newQid = () => "q"+Math.random().toString(36).slice(2,8);
 const isTraffic = qu => !!qu && qu.kind==="traffic";
 const isOpen = qu => !!qu && qu.kind==="open";
 const isDilemma = qu => !!qu && qu.kind==="dilemma";
+const isRanker = qu => !!qu && qu.kind==="ranker";
+const isVoter = qu => !!qu && qu.kind==="voter";
 /* questions answered by picking one labelled option (a dilemma adds a confidence rating on top) */
 const isOpt = qu => !!qu && (qu.kind==="options"||qu.kind==="traffic"||qu.kind==="dilemma") && Array.isArray(qu.options) && qu.options.length>=2;
-const kindOf = qu => isTraffic(qu) ? "traffic" : isDilemma(qu) ? "dilemma" : isOpen(qu) ? "open" : (qu && qu.kind==="options") ? "options" : "scale";
-const KIND_LABEL={scale:"Scale (Likert)", options:"Multiple choice", open:"Open question", traffic:"Traffic light", dilemma:"Dilemma (two options + confidence)"};
-const KIND_NAME={scale:"scale", options:"multiple choice", open:"open", traffic:"traffic light", dilemma:"dilemma"};
+const kindOf = qu => isTraffic(qu) ? "traffic" : isDilemma(qu) ? "dilemma" : isOpen(qu) ? "open" : isRanker(qu) ? "ranker" : isVoter(qu) ? "voter" : (qu && qu.kind==="options") ? "options" : "scale";
+const KIND_LABEL={scale:"Scale (Likert)", options:"Multiple choice", open:"Open question", traffic:"Traffic light", dilemma:"Dilemma (two options + confidence)", ranker:"Ranker (put the items in order)", voter:"Voter (spread a number of votes)"};
+const KIND_NAME={scale:"scale", options:"multiple choice", open:"open", traffic:"traffic light", dilemma:"dilemma", ranker:"ranker", voter:"voter"};
 const OPEN_MAX=500;
 const DEFAULT_CONF={text:"How confident are you in your choice?", min:1, max:5, lo:"Not at all", hi:"Very"};
 function normConf(c){ if(!c || typeof c!=="object") return {...DEFAULT_CONF};
@@ -38,14 +40,20 @@ function q(text,min,max,lo,hi,options,traffic){ const id=newQid(); const o=normO
   if(o.length>=2) return {id, text, kind:"options", options:o, min:1, max:o.length, lo:"", hi:""};
   return {id, text, min, max, lo, hi}; }
 function qOpen(text,maxLen){ return {id:newQid(), text, kind:"open", maxLen:clamp(Math.round(num(maxLen,OPEN_MAX)),20,2000), min:1, max:1, lo:"", hi:""}; }
+/* ranker: put the items in order; voter: spread `votes` votes over the items, more than one per item only when `multi` */
+const VOTES_DEFAULT=3, VOTES_MAX=20;
+function qRanker(text,options){ return {id:newQid(), text, kind:"ranker", options:normOptions(options), min:1, max:1, lo:"", hi:""}; }
+function qVoter(text,options,votes,multi){ return {id:newQid(), text, kind:"voter", options:normOptions(options), votes:clamp(Math.round(num(votes,VOTES_DEFAULT)),1,VOTES_MAX), multi:multi===true||multi==="true"||multi==="yes"||multi===1, min:1, max:1, lo:"", hi:""}; }
 function qDilemma(text,options,conf){ const o=normOptions(options); return {id:newQid(), text, kind:"dilemma", options:o, conf:normConf(conf), min:1, max:Math.max(1,o.length), lo:"", hi:""}; }
 /* an empty question of a kind, for "+ Add question" in the editor */
-function qNew(kind){ return kind==="traffic" ? q("",1,3,"","",null,true) : kind==="open" ? qOpen("") : kind==="dilemma" ? qDilemma("",[])
+function qNew(kind){ return kind==="traffic" ? q("",1,3,"","",null,true) : kind==="open" ? qOpen("") : kind==="dilemma" ? qDilemma("",[]) : kind==="ranker" ? qRanker("",[]) : kind==="voter" ? qVoter("",[])
   : kind==="options" ? {id:newQid(), text:"", kind:"options", options:[], min:1, max:1, lo:"", hi:""} : q("",1,5,"Strongly disagree","Strongly agree"); }
 /* a question from a file (questions JSON, results JSON); gets a new id */
 function qFromObj(x){ x=(x && typeof x==="object")?x:{}; const text=String(x.text||""), traffic=x.kind==="traffic"||x.traffic===true;
   if(x.kind==="open") return qOpen(text,x.maxLen);
   if(x.kind==="dilemma"){ const o=normOptions(x.options); return qDilemma(text, o.length>=2?o:["Option A","Option B"], x.conf); }
+  if(x.kind==="ranker") return qRanker(text, x.options);
+  if(x.kind==="voter") return qVoter(text, x.options, x.votes, x.multi);
   const min=clamp(Math.round(num(x.min,1)),0,10), max=clamp(Math.round(num(x.max,5)),min+1,11);
   return q(text,min,max,x.lo||"",x.hi||"",x.options,traffic); }
 /* the editor's draft of a question, shaped for the chosen kind; keeps what carries over */
@@ -54,17 +62,24 @@ function shapeQuestion(qu, kind){ const base={id:qu.id||newQid(), text:String(qu
   if(kind==="options") return {...base, kind, options:o, min:1, max:Math.max(1,o.length), lo:"", hi:""};
   if(kind==="open") return {...base, kind, maxLen:clamp(Math.round(num(qu.maxLen,OPEN_MAX)),20,2000), min:1, max:1, lo:"", hi:""};
   if(kind==="dilemma") return {...base, kind, options:o, conf:normConf(qu.conf), min:1, max:Math.max(1,o.length), lo:"", hi:""};
+  if(kind==="ranker") return {...base, kind, options:o, min:1, max:1, lo:"", hi:""};
+  if(kind==="voter") return {...base, kind, options:o, votes:clamp(Math.round(num(qu.votes,VOTES_DEFAULT)),1,VOTES_MAX), multi:qu.multi===true, min:1, max:1, lo:"", hi:""};
   const was=kindOf(qu)==="scale", min=clamp(Math.round(num(was?qu.min:1,1)),0,10), max=clamp(Math.round(num(was?qu.max:5,5)),min+1,11);
   return {...base, min, max, lo:was?String(qu.lo||""):"Strongly disagree", hi:was?String(qu.hi||""):"Strongly agree"}; }
 /* what stops a list of questions from being saved; [] when fine */
 function questionProblems(questions){ const out=[]; (questions||[]).forEach((qu,i)=>{ const k=kindOf(qu);
   const n=normOptions(qu.options).length;
   if(k==="options" && n<2) out.push(`Question ${i+1}: add at least two options.`);
-  if(k==="dilemma" && n!==2) out.push(`Question ${i+1}: a dilemma has exactly two options${n>2?` (this one has ${n})`:""}.`); }); return out; } // a choice between more than two is multiple choice
+  if(k==="dilemma" && n!==2) out.push(`Question ${i+1}: a dilemma has exactly two options${n>2?` (this one has ${n})`:""}.`);
+  if((k==="ranker"||k==="voter") && n<2) out.push(`Question ${i+1}: add at least two ${k==="ranker"?"items to rank":"items to vote on"}.`);
+  if(k==="voter" && n>=2 && !qu.multi && (qu.votes||VOTES_DEFAULT)>=n) out.push(`Question ${i+1}: with one vote per item, give fewer votes than there are items (at most ${n-1}), or allow more votes on one item.`); }); return out; } // a choice between more than two is multiple choice
 
 /* ============ categories: which question types a set offers (backlog B1) ============ */
 const BASE_KINDS=["scale","options","open"];
-const CATEGORY_RULES={ generic:{kinds:BASE_KINDS, add:"scale"}, consent:{kinds:[...BASE_KINDS,"traffic"], add:"traffic"}, dilemma:{kinds:[...BASE_KINDS,"dilemma"], add:"dilemma"} };
+/* Generic offers every question type there is, also types added later: its list is read from KIND_LABEL */
+const ALL_KINDS=Object.keys(KIND_LABEL);
+const CATEGORY_RULES={ generic:{kinds:ALL_KINDS, add:"scale"}, consent:{kinds:[...BASE_KINDS,"traffic"], add:"traffic"}, dilemma:{kinds:[...BASE_KINDS,"dilemma"], add:"dilemma"},
+  ranker:{kinds:[...BASE_KINDS,"ranker"], add:"ranker"}, voter:{kinds:[...BASE_KINDS,"voter"], add:"voter"} };
 const catRules = cat => CATEGORY_RULES[cat] || CATEGORY_RULES.generic;
 const catName = cat => { const c=CATEGORY_RULES[cat]?cat:"generic"; return c.charAt(0).toUpperCase()+c.slice(1); };
 function kindAllowed(cat, qu){ return catRules(cat).kinds.includes(kindOf(qu)); }
@@ -78,6 +93,8 @@ function blockerMessage(cat, blockers){ if(!blockers.length) return ""; const by
 
 function exportQ(qu){ if(isOpen(qu)) return {text:qu.text, kind:"open", maxLen:qu.maxLen||OPEN_MAX};
   if(isDilemma(qu)) return {text:qu.text, kind:"dilemma", options:[...qu.options], conf:normConf(qu.conf)};
+  if(isRanker(qu)) return {text:qu.text, kind:"ranker", options:[...(qu.options||[])]};
+  if(isVoter(qu)) return {text:qu.text, kind:"voter", options:[...(qu.options||[])], votes:qu.votes||VOTES_DEFAULT, multi:!!qu.multi};
   if(isTraffic(qu)) return {text:qu.text, kind:"traffic", options:[...qu.options]}; return isOpt(qu) ? {text:qu.text, options:[...qu.options]} : {text:qu.text,min:qu.min,max:qu.max,lo:qu.lo,hi:qu.hi}; }
 const followUp = (cfg,v) => v===2 ? ((cfg&&cfg.tlYellow)||TL_Q_YELLOW) : v===3 ? ((cfg&&cfg.tlRed)||TL_Q_RED) : "";
 
@@ -90,6 +107,7 @@ function tidyQuestion(qu){ if(!qu || typeof qu!=="object") return qu;
   if(qu.id!=null) qu.id=String(qu.id);
   if(qu.min!=null || qu.max!=null){ qu.min=clamp(Math.round(num(qu.min,1)),0,10); qu.max=clamp(Math.round(num(qu.max,5)),qu.min,11); }
   if(qu.maxLen!=null) qu.maxLen=clamp(Math.round(num(qu.maxLen,OPEN_MAX)),20,2000);
+  if(qu.kind==="voter"){ qu.votes=clamp(Math.round(num(qu.votes,VOTES_DEFAULT)),1,VOTES_MAX); qu.multi=qu.multi===true; }
   if(qu.rev!=null) qu.rev=Math.max(1,Math.round(num(qu.rev,1)));
   if(qu.conf && typeof qu.conf==="object"){ const mn=clamp(Math.round(num(qu.conf.min,DEFAULT_CONF.min)),0,10); qu.conf={...qu.conf, min:mn, max:clamp(Math.round(num(qu.conf.max,DEFAULT_CONF.max)),mn+1,11)}; }
   if(qu.history){ const n=x=>Math.max(0,Math.round(num(x,0))), hs=Array.isArray(qu.history)?qu.history:Object.values(qu.history);
@@ -241,6 +259,8 @@ function presenceDoc(cur, round, now){ if(!cur || cur.round!==round) return {rou
   return (hasAnswers(cur) && Number.isFinite(cur.t)) ? {...cur} : {...cur, t:now}; }
 function validAns(v,qu){
   if(isOpen(qu)) return String((v&&v.texts&&v.texts[qu.id])||"").trim() ? 1 : null; // an open answer is its text
+  if(isRanker(qu)) return rankingOf(v,qu) ? 1 : null; // the order is in texts, see rankingOf
+  if(isVoter(qu)) return ballotOf(v,qu) ? 1 : null;
   const a=v&&v.answers?v.answers[qu.id]:undefined; if(!Number.isFinite(a)) return null;
   if(!Number.isInteger(a) || a<qu.min || a>qu.max) return null; // outside the scale or the list of options: a forged or stale vote
   if(isTraffic(qu) && !answerIsCurrent(v,qu.id,qu.rev)) return null; // given on an earlier version of the proposal (backlog C1)
@@ -295,6 +315,41 @@ function dilemmaStats(votes, qu){ const cf=qu.conf||DEFAULT_CONF, by={};
   let mode=qu.min; for(let v=qu.min;v<=qu.max;v++){ by[v].mean=by[v].n?by[v].sum/by[v].n:null; if(by[v].n>by[mode].n) mode=v; }
   return {n, mean:n?sum/n:null, by, mode}; }
 
+/* ============ ranker and voter ============
+   Both answers are kept as text in texts/{questionId}, next to answers/{questionId} = 1 that says "answered", so the
+   database rules (numbers from 0 to 11 for answers) need no change and `shown` carries them to the phones as it does comments.
+   ranker: the item numbers from top to bottom, "3,1,2" = item 3 first.  voter: the votes per item in item order, "2,0,1". */
+function rankingOf(v, qu){ const n=((qu&&qu.options)||[]).length, t=v&&v.texts?v.texts[qu.id]:undefined; if(n<2 || typeof t!=="string") return null;
+  const r=t.split(",").map(x=>+x); if(r.length!==n || !r.every(x=>Number.isInteger(x) && x>=1 && x<=n) || new Set(r).size!==n) return null; return r; }
+function ballotOf(v, qu){ const n=((qu&&qu.options)||[]).length, t=v&&v.texts?v.texts[qu.id]:undefined; if(n<2 || typeof t!=="string") return null;
+  const c=t.split(",").map(x=>+x), total=qu.votes||VOTES_DEFAULT;
+  if(c.length!==n || !c.every(x=>Number.isInteger(x) && x>=0 && x<=total)) return null;
+  if(c.reduce((a,b)=>a+b,0)!==total) return null; // every vote is used
+  if(!qu.multi && c.some(x=>x>1)) return null; return c; }
+const encodeRanking = order => order.join(","), encodeBallot = counts => counts.join(",");
+/* how far people agree on the place of one item: the spread of its positions against the largest spread possible.
+   "agree" = nearly everyone put it in the same place or next to it, "split" = all over the list */
+function agreementOf(sd, n){ if(n<2 || !Number.isFinite(sd)) return "agree"; const r=sd/((n-1)/2); return r<0.3 ? "agree" : r<0.6 ? "mixed" : "split"; }
+/* ranker: per item the mean position (1 = top), how often it was put on each position, and the spread; best mean first.
+   W = Kendall's coefficient of concordance for the whole room: 1 = everyone gave the same order, 0 = no shared order at all */
+function rankStats(votes, qu){ const k=((qu&&qu.options)||[]).length, items=[]; let n=0;
+  for(let i=1;i<=k;i++) items.push({i, label:tx(qu.options[i-1]), sum:0, sq:0, pos:Array(k).fill(0)});
+  Object.values(votes||{}).forEach(v=>{ const r=rankingOf(v,qu); if(!r) return; n++; r.forEach((item,p)=>{ const it=items[item-1]; it.sum+=p+1; it.sq+=(p+1)**2; it.pos[p]++; }); });
+  items.forEach(it=>{ it.mean=n?it.sum/n:null; it.sd=n?Math.sqrt(Math.max(0,it.sq/n-(it.sum/n)**2)):null; it.agreement=n?agreementOf(it.sd,k):null; delete it.sq; });
+  const sorted=[...items].sort((a,b)=>n ? (a.mean-b.mean) || (b.pos[0]-a.pos[0]) || (a.i-b.i) : a.i-b.i);
+  let W=null; if(n>=2 && k>=2){ const mr=n*(k+1)/2, S2=items.reduce((a,it)=>a+(it.sum-mr)**2,0); W=12*S2/(n*n*(k**3-k)); }
+  return {n, k, items:sorted, W}; }
+/* voter: per item the votes and how many people voted for it; most votes first */
+function voteStats(votes, qu){ const k=((qu&&qu.options)||[]).length, items=[]; let n=0, total=0;
+  for(let i=1;i<=k;i++) items.push({i, label:tx(qu.options[i-1]), votes:0, people:0});
+  Object.values(votes||{}).forEach(v=>{ const c=ballotOf(v,qu); if(!c) return; n++; c.forEach((x,j)=>{ items[j].votes+=x; total+=x; if(x) items[j].people++; }); });
+  const sorted=[...items].sort((a,b)=>(b.votes-a.votes) || (b.people-a.people) || (a.i-b.i));
+  let place=0; sorted.forEach((it,j)=>{ if(j===0 || it.votes!==sorted[j-1].votes) place=j+1; it.place=place; }); // equal votes share a place
+  return {n, k, total, items:sorted}; }
+/* a respondent's answer in words, for the CSV and the participant's own screen */
+function rankingWords(qu, r){ return r ? r.map((item,p)=>`${p+1}. ${tx(qu.options[item-1])}`).join("; ") : ""; }
+function ballotWords(qu, c){ return c ? c.map((x,j)=>x?`${tx(qu.options[j])}${qu.multi?` ×${x}`:""}`:"").filter(Boolean).join("; ") : ""; }
+
 /* ============ CSV ============ */
 function parseCSV(text){
   text=String(text||"").replace(/^﻿/,""); const first=text.split(/\r?\n/)[0]||"";
@@ -310,7 +365,7 @@ function parseCSV(text){
 }
 function csvToQuestions(text){
   const rows=parseCSV(text); if(!rows.length) return [];
-  const names=["text","type","options","min","max","lo","hi"], h=rows[0].map(x=>String(x).trim().toLowerCase());
+  const names=["text","type","options","min","max","lo","hi","votes","multi"], h=rows[0].map(x=>String(x).trim().toLowerCase());
   const hasHead=h.includes("text")||h.includes("statement")||h.includes("question");
   const col={}; if(hasHead) h.forEach((n,i)=>{ const k=(n==="statement"||n==="question")?"text":n; if(names.includes(k)&&!(k in col)) col[k]=i; }); else col.text=0;
   const body=hasHead?rows.slice(1):rows, get=(r,k)=>col[k]==null?"":String(r[col[k]]??"").trim();
@@ -318,13 +373,15 @@ function csvToQuestions(text){
     if(type==="traffic") return q(text,1,3,"","",null,true);
     if(type==="open") return qOpen(text);
     if(type==="dilemma") return qFromObj({text, kind:"dilemma", options:opts});
+    if(type==="ranker") return qRanker(text, opts);
+    if(type==="voter") return qVoter(text, opts, get(r,"votes"), /^(yes|true|1|y)$/i.test(get(r,"multi")));
     if(type==="options"||(type===""&&get(r,"options"))) return q(text,1,5,"","",opts);
     return q(text,clamp(Math.round(num(get(r,"min"),1)),0,10),clamp(Math.round(num(get(r,"max"),5)),2,11),get(r,"lo")||"Strongly disagree",get(r,"hi")||"Strongly agree"); }).filter(Boolean);
 }
 
 /* ============ question sets ============ */
 const DAY=864e5, DEFAULT_EXPIRY_DAYS=3, DEFAULT_ACCENT="#5A3BD6";
-const CATEGORIES=["generic","consent","dilemma"], NAMED=["no","yes","random"];
+const CATEGORIES=["generic","consent","dilemma","ranker","voter"], NAMED=["no","yes","random"];
 const SET_ID_RE=/^[A-Za-z0-9_-]{1,40}$/;
 /* the id is the name as a slug, so the link reads like the set; -2, -3… when that id is taken */
 function setIdFor(name, taken){ const base=slug(name); if(!taken || !taken(base)) return base;
@@ -541,21 +598,25 @@ function resultsPayload(o){ const cfg=normConfig(o.cfg), ses=o.ses||{}, round=se
     title, named, actionGroups:actionGroups(cfg, ses, Object.fromEntries(ids.map(k=>[k,rv[k]])), named, o.actions), mode:cfg.mode, round, exportedAt:new Date(o.now).toISOString(), respondents:ids.length,
     questions: cfg.questions.map((qu,i)=>{
       const vals=ids.map(k=>validAns(rv[k],qu)).filter(v=>Number.isFinite(v));
-      const st=stats(vals,qu.min,qu.max); const num=!isOpt(qu)&&!isOpen(qu)&&st.n;
+      const st=stats(vals,qu.min,qu.max), listQ=isRanker(qu)||isVoter(qu); const num=!isOpt(qu)&&!isOpen(qu)&&!listQ&&st.n;
       const extra = isOpen(qu) ? { maxLen:qu.maxLen||OPEN_MAX, texts:ids.filter(k=>validAns(rv[k],qu)!=null).map(k=>String(rv[k].texts[qu.id]).trim()) }
         : isDilemma(qu) ? (()=>{ const ds=dilemmaStats(ids.map(k=>rv[k]),qu), r2=x=>x==null?null:+x.toFixed(2);
             return { conf:normConf(qu.conf), confidence:{ mean:r2(ds.mean), byOption:qu.options.map((o,j)=>({option:o, count:ds.by[j+1].n, mean:r2(ds.by[j+1].mean)})) } }; })()
+        : isRanker(qu) ? (()=>{ const rs=rankStats(ids.map(k=>rv[k]),qu), r2=x=>x==null?null:+x.toFixed(2);
+            return { ranking:{ agreement:r2(rs.W), items:rs.items.map(it=>({option:it.label, mean:r2(it.mean), positions:[...it.pos], spread:r2(it.sd), agreement:it.agreement})) } }; })()
+        : isVoter(qu) ? (()=>{ const vs=voteStats(ids.map(k=>rv[k]),qu);
+            return { votes:qu.votes||VOTES_DEFAULT, multi:!!qu.multi, totalVotes:vs.total, voting:vs.items.map(it=>({option:it.label, votes:it.votes, people:it.people, place:it.place})) }; })()
         : isTraffic(qu) ? (()=>{ const oc=questionOutcome(qu,ses,rv); // the light as fixed by the presenter, the comments on the final version, and the earlier versions
             return { rev:qu.rev||1, status:oc.status, lights:oc.counts, comments:trafficComments(ids.map(k=>rv[k]),qu,named), history:qu.history||[] }; })() : {};
       return { n:i+1, id:qu.id, text:qu.text, kind:kindOf(qu), ...extra,
-        options:isOpt(qu)?[...qu.options]:null, min:qu.min, max:qu.max, lo:qu.lo||"", hi:qu.hi||"",
-        answers:st.n||0, counts:isOpen(qu)?{}:(st.counts||{}), mostChosen:(st.n&&!isOpen(qu))?optLabel(qu,st.mode):null,
+        options:(isOpt(qu)||listQ)?[...qu.options]:null, min:qu.min, max:qu.max, lo:qu.lo||"", hi:qu.hi||"",
+        answers:st.n||0, counts:(isOpen(qu)||listQ)?{}:(st.counts||{}), mostChosen:(st.n&&!isOpen(qu))?(listQ?(isRanker(qu)?rankStats(ids.map(k=>rv[k]),qu):voteStats(ids.map(k=>rv[k]),qu)).items[0].label:optLabel(qu,st.mode)):null,
         mean:num?+st.mean.toFixed(2):null, median:num?st.median:null, sd:num?+st.sd.toFixed(2):null }; }),
     answers: ids.map((k,i)=>({ respondent:(isNamed(named)&&rv[k].name) ? String(rv[k].name) : "R"+String(i+1).padStart(2,"0"), at:new Date(rv[k].t||0).toISOString(),
       answers:Object.fromEntries(cfg.questions.map(qu=>[qu.id, (Number.isFinite(rv[k].answers?.[qu.id]) && !(isTraffic(qu)&&!answerIsCurrent(rv[k],qu.id,qu.rev)))?rv[k].answers[qu.id]:null])),
       actions:Object.fromEntries(cfg.questions.filter(qu=>isTraffic(qu) && (o.actions||{})[actionKey(qu.id,k,qu.rev)] && validAns(rv[k],qu)>1).map(qu=>{ const a=cleanAction(o.actions[actionKey(qu.id,k,qu.rev)]); return [qu.id,{action:a.action, owner:a.owner, due:a.due, none:a.none}]; })),
       confidence:Object.fromEntries(cfg.questions.filter(qu=>isDilemma(qu)&&Number.isFinite(rv[k].conf?.[qu.id])).map(qu=>[qu.id,rv[k].conf[qu.id]])),
-      texts:Object.fromEntries(cfg.questions.filter(qu=>((isTraffic(qu)&&answerIsCurrent(rv[k],qu.id,qu.rev)&&[2,3].includes(rv[k].answers[qu.id]))||isOpen(qu))&&String(rv[k].texts?.[qu.id]||"").trim()).map(qu=>[qu.id,String(rv[k].texts[qu.id]).trim()])) })),
+      texts:Object.fromEntries(cfg.questions.filter(qu=>((isTraffic(qu)&&answerIsCurrent(rv[k],qu.id,qu.rev)&&[2,3].includes(rv[k].answers[qu.id]))||isOpen(qu)||((isRanker(qu)||isVoter(qu))&&validAns(rv[k],qu)!=null))&&String(rv[k].texts?.[qu.id]||"").trim()).map(qu=>[qu.id,String(rv[k].texts[qu.id]).trim()])) })),
     followUps:{yellow:followUp(cfg,2), red:followUp(cfg,3)} };
 }
 /* a cell that starts with = + - or @ would be run as a formula by a spreadsheet: an apostrophe in front makes it text */
@@ -564,7 +625,8 @@ function resultsCSV(p){ const qq=csvCell, s=p.set||{};
   const rows=[["respondent","question_nr","question","value","label","comment","confidence","set","header","category","action","owner","deadline"].join(",")];
   p.answers.forEach(r=>p.questions.forEach(qu=>{ const v=r.answers[qu.id], text=(r.texts&&r.texts[qu.id])||"", open=qu.kind==="open", cf=r.confidence?r.confidence[qu.id]:null, ac=r.actions?r.actions[qu.id]:null;
     if(open ? !text : !Number.isFinite(v)) return; // an open answer is one row with its text in the comment column
-    rows.push([qq(r.respondent), qu.n, qq(qu.text), open?"":v, open?'""':qq(qu.options?(qu.options[v-1]||v):v), qq(text), Number.isFinite(cf)?cf:"", qq(s.name), qq(s.header), qq(s.category), qq(ac?(ac.none?"No action needed":ac.action):""), qq(ac&&!ac.none?ac.owner:""), (ac&&!ac.none?ac.due:"")].join(",")); }));
+    const list=qu.kind==="ranker"||qu.kind==="voter", words=!list?"":qu.kind==="ranker"?rankingWords(qu,rankingOf({texts:{[qu.id]:text}},{id:qu.id,options:qu.options})):ballotWords({options:qu.options,multi:qu.multi},ballotOf({texts:{[qu.id]:text}},{id:qu.id,options:qu.options,votes:qu.votes,multi:qu.multi}));
+    rows.push([qq(r.respondent), qu.n, qq(qu.text), (open||list)?"":v, open?'""':list?qq(words):qq(qu.options?(qu.options[v-1]||v):v), qq(list?"":text), Number.isFinite(cf)?cf:"", qq(s.name), qq(s.header), qq(s.category), qq(ac?(ac.none?"No action needed":ac.action):""), qq(ac&&!ac.none?ac.owner:""), (ac&&!ac.none?ac.due:"")].join(",")); }));
   return "﻿"+rows.join("\r\n"); }
 
 /* ============ colour: one accent in, the whole palette out ============ */
@@ -624,7 +686,8 @@ function iconSVG(accent){ const v=themeVars(accent,false);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${v.accent}"/>${ICON_MARK.replace(/currentColor/g,v["accent-ink"])}</svg>`; }
 
 const api={ clamp, num, fmt, tx, slug, stamp,
-  TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, normOptions, newQid, isTraffic, isOpen, isDilemma, isOpt, kindOf, KIND_LABEL, KIND_NAME, OPEN_MAX, DEFAULT_CONF, normConf,
+  TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, normOptions, newQid, isTraffic, isOpen, isDilemma, isRanker, isVoter, isOpt,
+  VOTES_DEFAULT, VOTES_MAX, qRanker, qVoter, rankingOf, ballotOf, encodeRanking, encodeBallot, agreementOf, rankStats, voteStats, rankingWords, ballotWords, kindOf, KIND_LABEL, KIND_NAME, OPEN_MAX, DEFAULT_CONF, normConf,
   optLabel, q, qOpen, qDilemma, qNew, qFromObj, shapeQuestion, questionProblems, reviveQuestion, exportQ, followUp,
   CATEGORY_RULES, catRules, catName, kindAllowed, filterForCategory, skippedMessage, categoryBlockers, blockerMessage, dilemmaStats,
   DEFAULT_SESSION, emptyConfig, normConfig, normSession,

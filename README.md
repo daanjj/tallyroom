@@ -116,11 +116,13 @@ Each set has a category, which decides which question types its editor offers an
 
 | Category | Question types | "+ Add question" gives |
 |---|---|---|
-| Generic | scale, multiple choice, open | scale |
+| Generic | every type: scale, multiple choice, open, traffic light, dilemma, ranker, voter (and any type added later) | scale |
 | Consent | the generic types + traffic light | traffic light |
 | Dilemma | the generic types + dilemma | dilemma |
+| Ranker | the generic types + ranker | ranker |
+| Voter | the generic types + voter | voter |
 
-Imports (JSON, CSV, "Create from file") skip questions of a type the category does not offer and say how many. A set can only change category when all its questions fit the new one.
+Imports (JSON, CSV, "Create from file") skip questions of a type the category does not offer and say how many. A set can only change category when all its questions fit the new one; any set can become Generic. Traffic light questions in a Generic set work as in a consent set (light, required follow-up on yellow and red), but editing a proposal, the closing overview, the Markdown export and the actions list stay with Consent sets.
 
 The question types, as they appear in the JSON import / export:
 
@@ -130,6 +132,9 @@ The question types, as they appear in the JSON import / export:
 - **Traffic light** (consent sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"]}`. Green, yellow, red; yellow and red require a written follow-up answer, sent with Submit.
 - **Dilemma** (dilemma sets): `{"text": "…", "kind": "dilemma", "options": ["Build", "Buy"], "conf": {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo": "Not at all", "hi": "Very"}}`. A choice between exactly two options plus a confidence rating, sent together; a question with more options is multiple choice. The presenter sees per option the count, the share and the mean confidence, with the confidence distribution inside each bar.
 
-Votes are stored as the option's position (1 = first option), so reordering options after people answered changes what their answers mean. An open answer is stored as text; a dilemma answer as the option's position plus the confidence value.
+- **Ranker** (ranker and generic sets): `{"text": "…", "kind": "ranker", "options": ["Item A", "Item B", "…"]}`. Two to eleven items. Each participant drags the items into order (or uses the arrows), highest priority on top, and sends it with **Submit ranking**. The presenter sees two overviews: the items by **average position** (1 = top; a lower average ranks higher), and a **heat map** of how many people put each item on position 1, 2, 3 …, with a word per item: *Agreed* (nearly everyone put it in the same or the next place), *Mixed* or *Divided* (all over the list), from the spread of its positions. The head shows the agreement on the order for the whole room as a percentage (Kendall's W: 100% when everyone gave the same order).
+- **Voter** (voter and generic sets): `{"text": "…", "kind": "voter", "options": ["Item A", "Item B", "…"], "votes": 3, "multi": false}`. Each participant gets `votes` votes (1 to 20) to spread over the items; with `multi` false at most one per item (then `votes` must be lower than the number of items). **Submit votes** works once every vote is used. The presenter sees the items with the most votes first, one dot per vote (all rows the same dot size: bigger with few votes, smaller and wrapping onto more lines with many), with the number, their share of all votes and, when more votes per item are allowed, from how many people.
+
+Votes are stored as the option's position (1 = first option), so reordering options after people answered changes what their answers mean. An open answer is stored as text; a dilemma answer as the option's position plus the confidence value. A ranker or voter answer is `answers[questionId] = 1` plus a text in `texts[questionId]`: for a ranker the item numbers from top to bottom (`"3,1,2"`), for a voter the votes per item in item order (`"2,0,1"`). So the database rules needed no change, and the room sees these answers through `shown` like comments. In the CSV export they are written out in words (`1. Item C; 2. Item A; …`, `Item A ×2; Item C ×1`).
 
 A questions file exported from the overview also carries a `set` block (`name`, `header`, `accent`, `category`, `named`); "New question set → Create from file" reads it back.
