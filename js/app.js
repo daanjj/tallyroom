@@ -136,11 +136,7 @@ function rankChartHTML(qu){
     <div class="stat" title="Kendall's W: 100% when everyone gave the same order, 0% when there is no shared order at all"><span class="v">${rs.W==null?"–":Math.round(rs.W*100)+"%"}</span><span class="l">agreement on the order</span></div>
   </div>`;
   if(!n) return head+`<div class="empty">No answers yet.</div><ol class="rk-plain">${qu.options.map(o=>`<li>${esc(tx(o))}</li>`).join("")}</ol>`;
-  let place=0;
-  const bars=rs.items.map((it,j)=>{ if(j===0 || it.mean!==rs.items[j-1].mean) place=j+1;
-    const w=k>1?Math.max(3,Math.round(100*(k-it.mean)/(k-1))):100;
-    return `<div class="dl-row"><div class="dl-lab"><b>${place}</b>${esc(it.label)}</div><div class="dl-track"><div class="dl-bar" style="width:${w}%"><i style="--c:var(--accent);flex-grow:1"></i></div></div>
-      <div class="dl-num">${fmt(it.mean,1)}<small> average</small><span>${it.pos[0]}× on top</span></div></div>`; }).join("");
+  const bars=rankBarsHTML(rs);
   const cols=Array.from({length:k},(_,p)=>`<th scope="col">${p+1}</th>`).join("");
   const rows=rs.items.map(it=>`<tr><th scope="row">${esc(it.label)}</th>${it.pos.map((c,p)=>{ const step=c?clamp(1+Math.round(9*c/n),1,10):0;
       return `<td${c?` class="on" style="--c:var(--r${step});--t:${step>=5?"var(--surface)":"var(--ink)"}"`:""} title="${c} of ${n} put this on position ${p+1}">${c||""}</td>`; }).join("")}<td class="ag"><span class="agc ${it.agreement}">${AGREE[it.agreement]}</span></td></tr>`).join("");
@@ -150,23 +146,34 @@ function rankChartHTML(qu){
     <div class="hm-wrap"><table class="hm" style="--k:${k}"><thead><tr><th></th>${cols}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="meta hm-note">Darker means more people. A row with one dark block: the room agrees on that item's place. Colour spread over the row: opinions differ.</p>`;
 }
+/* ranker: the items by average position, lowest average on top; equal averages share a place. Also used in the summaries */
+function rankBarsHTML(rs){ const k=rs.k; let place=0;
+  return rs.items.map((it,j)=>{ if(j===0 || it.mean!==rs.items[j-1].mean) place=j+1;
+    const w=k>1?Math.max(3,Math.round(100*(k-it.mean)/(k-1))):100;
+    return `<div class="dl-row"><div class="dl-lab"><b>${place}</b>${esc(it.label)}</div><div class="dl-track"><div class="dl-bar" style="width:${w}%"><i style="--c:var(--accent);flex-grow:1"></i></div></div>
+      <div class="dl-num">${fmt(it.mean,1)}<small> average</small><span>${it.pos[0]}× on top</span></div></div>`; }).join(""); }
 /* voter: the items with the most votes first; equal votes share a place */
 function voteChartHTML(qu){
-  const vs=C.voteStats(currentRoundVotes(),qu), n=vs.n, most=Math.max(1,...vs.items.map(it=>it.votes));
+  const vs=C.voteStats(currentRoundVotes(),qu), n=vs.n;
   const top=n?vs.items.filter(it=>it.place===1).map(it=>it.label):[];
-  /* one dot per vote, the same size in every row so rows compare at a glance; fewer votes give bigger dots, and many votes
-     wrap onto more lines instead of running off the screen */
-  const d=most<=10?24:most<=20?18:most<=40?13:most<=80?10:most<=160?8:6;
-  const rows=vs.items.map(it=>{ const c=it.place===1&&it.votes?"var(--accent)":"var(--r5)"; let dots="";
-    for(let j=0;j<it.votes;j++) dots+=`<i style="--i:${Math.min(j,40)}"></i>`;
-    return `<div class="dl-row${it.votes?"":" zero"}"><div class="dl-lab"><b>${it.place}</b>${esc(it.label)}</div><div class="vd" style="--d:${d}px;--c:${c}" title="${it.votes} ${it.votes===1?"vote":"votes"}">${dots}</div>
-      <div class="dl-num">${it.votes}<small> · ${vs.total?Math.round(100*it.votes/vs.total):0}%</small>${qu.multi?`<span>from ${it.people} ${it.people===1?"person":"people"}</span>`:""}</div></div>`; }).join("");
   return `<div class="chart-head">
     <div class="hero"><span class="num">${n?vs.items[0].votes:"–"}</span><span class="den">/ ${vs.total||"–"} votes</span></div>
     <div class="stat"><span class="v" style="font-size:17px;max-width:360px">${n?esc(top.length>1?"Tie: "+top.join(" · "):top[0]):"–"}</span><span class="l">most votes</span></div>
     <div class="stat"><span class="v">${n}</span><span class="l">${n===1?"person":"people"} voted · ${qu.votes||C.VOTES_DEFAULT} each</span></div>
-  </div>${n?"":`<div class="empty">No answers yet.</div>`}<div class="dl">${rows}</div>`;
+  </div>${n?"":`<div class="empty">No answers yet.</div>`}<div class="dl">${voteRowsHTML(qu,vs)}</div>`;
 }
+/* one dot per vote, the same size in every row so rows compare at a glance; fewer votes give bigger dots, and many votes
+   wrap onto more lines instead of running off the screen. Also used in the summaries */
+function voteRowsHTML(qu, vs){ const most=Math.max(1,...vs.items.map(it=>it.votes));
+  const d=most<=10?24:most<=20?18:most<=40?13:most<=80?10:most<=160?8:6;
+  return vs.items.map(it=>{ const c=it.place===1&&it.votes?"var(--accent)":"var(--r5)"; let dots="";
+    for(let j=0;j<it.votes;j++) dots+=`<i style="--i:${Math.min(j,40)}"></i>`;
+    return `<div class="dl-row${it.votes?"":" zero"}"><div class="dl-lab"><b>${it.place}</b>${esc(it.label)}</div><div class="vd" style="--d:${d}px;--c:${c}" title="${it.votes} ${it.votes===1?"vote":"votes"}">${dots}</div>
+      <div class="dl-num">${it.votes}<small> · ${vs.total?Math.round(100*it.votes/vs.total):0}%</small>${qu.multi?`<span>from ${it.people} ${it.people===1?"person":"people"}</span>`:""}</div></div>`; }).join(""); }
+/* a ranker or voter in a summary: its result under the row (rankers: by average position; voters: the dots) */
+function sumVizHTML(qu){ if(!isList(qu)) return "";
+  const rv=currentRoundVotes(), st=isRanker(qu)?C.rankStats(rv,qu):C.voteStats(rv,qu); if(!st.n) return "";
+  return `<div class="sum-viz dl">${isRanker(qu)?rankBarsHTML(st):voteRowsHTML(qu,st)}</div>`; }
 /* what this participant answered, in words */
 function myListWords(qu, mine){ return isRanker(qu) ? "Your ranking: "+C.rankingWords(qu, C.rankingOf(mine,qu)) : "Your votes: "+C.ballotWords(qu, C.ballotOf(mine,qu)); }
 function openAnswersHTML(qu){
@@ -388,7 +395,7 @@ function summaryHTML(controls){ const Q=S.cfg.questions;
   const ctl=controls?`<div class="controls" style="margin-top:18px"><button class="btn" data-act="gotoResults" data-v="0">Back to question 1</button><button class="btn ghost" data-act="lobby">Back to lobby</button>${exportBtns()}<span class="spacer"></span>${expired()?"":`<button class="btn danger" data-act="reset">Clear all answers</button>`}</div>`:"";
   if(!sorted.length && !controls) return `${detail}${tlT}${tlT&&!selQ?`<div class="meta" style="margin:-6px 4px 0">Click a row for the detailed view.</div>`:""}`;
   return `${detail}${tlT}${tlT&&!selQ?`<div class="meta" style="margin:-6px 4px 0">Click a row for the detailed view.</div>`:""}<div class="card" style="padding:26px"><div class="eyebrow">Summary</div>${sorted.length?`<h2 style="font-size:28px;margin-top:6px">${tlT||!controls?"Other questions":`All ${Q.length} questions`}, highest average or agreement first</h2>`:""}
-    <div style="margin-top:14px">${sorted.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers · ${sumNote(r)}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div></div>`).join("")}</div>${ctl}</div>`; }
+    <div style="margin-top:14px">${sorted.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers · ${sumNote(r)}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div>${sumVizHTML(r.qu)}</div>`).join("")}</div>${ctl}</div>`; }
 function qnumHTML(i, qu){ return `<div class="qnum">Question ${i+1} of ${S.cfg.questions.length}${(qu.rev||1)>1?` · version ${esc(qu.rev)}`:""}</div>`; }
 /* named sets: who still has to answer, behind a click so it is not on the projector by default */
 function waitingHTML(qs){ if(!C.isNamed(namedMode())) return "";
@@ -657,7 +664,7 @@ function participantHTML(){
     body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div><div class="card chart">${resultHTML(qu)}</div>${isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">${esc(myListWords(qu,mine))}</div>`:""}${!isOpen(qu)&&!isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">You answered ${esc(optLabel(qu,mine.answers[qu.id]))}${isDilemma(qu)?`, confidence ${esc(mine.conf[qu.id])}`:""}.</div>`:""}`;
   } else if(ph==="summary"){
     const rows=Q.map((qu,i)=>({qu,i,st:stats(answersFor(qu.id),qu.min,qu.max)})).sort((a,b)=>sumScore(b)-sumScore(a));
-    body=`<div class="card" style="padding:20px"><div class="eyebrow">Summary</div>${rows.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers${isOpt(r.qu)&&r.st.n?` · most chosen: ${esc(optLabel(r.qu,r.st.mode))}`:""}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div></div>`).join("")}</div>`;
+    body=`<div class="card" style="padding:20px"><div class="eyebrow">Summary</div>${rows.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers${isOpt(r.qu)&&r.st.n?` · most chosen: ${esc(optLabel(r.qu,r.st.mode))}`:""}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div>${sumVizHTML(r.qu)}</div>`).join("")}</div>`;
   }
   return `<div class="p-wrap"><div class="topbar">${brand()}${connPill()}${nameTag()}${fontCtl()}${back}</div>${ro}${body}</div>`;
 }
