@@ -87,7 +87,7 @@ In the exports, a CSV cell that starts with `=`, `+`, `-` or `@` gets an apostro
 - `polls/{setId}/shown/{questionId}_{n}`: what the room is shown, written by the presenter's screen: per revealed question, one record per answer (`answers`, and where relevant `texts`, `conf`, `revs`, `name`), with `t` as the order of answering. Empty before a reveal.
 - `polls/{setId}/names/{deviceId}`: in a named set, the name a device uses (`n`, `at`), so names stay unique.
 - `polls/{setId}/actions/{questionId}_{deviceId}_v{version}`: the follow-up action for one remark (`action`, `owner`, `due`, `none`), written by the presenter.
-- Consent sets also use `session.outcome[questionId]` (the light of a proposal as it stood when the presenter left it), `session.revote` (a re-vote in progress), `session.hold` (the id of a proposal whose voting is on hold while the presenter edits it) and, on an edited question, `rev` and `history` (earlier texts with their votes and comments).
+- Proposals with the consent workflow also use `session.outcome[questionId]` (the light of a proposal as it stood when the presenter left it), `session.revote` (a re-vote in progress), `session.hold` (the id of a proposal whose voting is on hold while the presenter edits it) and, on an edited question, `rev` and `history` (earlier texts with their votes and comments).
 
 ## Named respondents
 
@@ -99,14 +99,16 @@ Per set (Settings → Named respondents):
 
 With Yes or Random the presenter sees names in front of comments and open answers, as chips under "In the room", and behind "Waiting for …" while answers come in. Exports use the name instead of `R01`. Charts stay aggregated.
 
-## Consent sets
+## Consent workflow
 
-In a set of category Consent, traffic light questions are proposals:
+Every traffic light question has a tick **Consent workflow** (`"consent": true` in the questions JSON). With the tick it is a proposal, in any category; without it, it is a plain traffic light: three colours and a required comment on yellow and red, shown in the summary as a table. A new traffic light is ticked in a Consent set and not ticked elsewhere. A traffic light saved before the tick existed counts as ticked in a Consent set and as not ticked in any other set; when a Consent set changes category, its proposals get the tick written down first, so they keep the workflow.
+
+A proposal (a ticked traffic light):
 
 - **Edit**: in one-at-a-time mode a proposal has an **Edit** button for as long as it is open for voting, and after the reveal when it has at least one yellow or red vote. Opening Edit puts voting on hold: participants see "The presenter is refining this proposal" and cannot vote until the presenter saves or cancels. If nobody has voted yet, saving just replaces the text. Otherwise saving starts a new vote on that proposal for everyone (**Save and re-vote**); the old text, votes and comments are kept as an earlier version. Saving an unchanged text is the same as Cancel.
 - **Comments count after Submit**: a yellow or red vote counts once its follow-up text is sent, and that happens only when the participant taps **Submit** under the text box, not when they pause, leave the box or put the phone away. Until then the presenter sees the vote as not yet answered (and "still writing" once the comments are shown), so revealing never shows half a remark. A participant can change a sent comment and submit it again.
 - **Final light**: when the presenter leaves a proposal (Next question or Finish) its light is fixed: red with any red vote, otherwise yellow with any yellow vote, otherwise green.
-- **Closing overview**: after Finish, an Overview tab with every proposal and its light, and a Details tab with the yellow and red proposals, their comments and earlier versions.
+- **Closing overview**: as soon as a set has one proposal, the last question shows **Finish** instead of Show summary, and Finish opens the closing overview. Its tabs: **Summary** (every other question, as on the normal summary screen, including plain traffic lights; only when the set has other questions), **Overview** (every proposal and its light), **Details** (the yellow and red proposals, their comments and earlier versions) and **Actions**.
 - **Export as Markdown**: the outcome as a structured `.md` file (overview table, details, earlier versions, all proposals), with fixed English headings.
 - **Actions**: a third tab in the closing overview with every yellow and red remark on the final versions. Per remark the presenter types a follow-up action, an owner and a deadline, or ticks "No action needed". It saves as you type, and **Export actions as Markdown** gives the list per proposal and by deadline. Only the presenter sees it.
 
@@ -122,14 +124,14 @@ Each set has a category, which decides which question types its editor offers an
 | Ranker | the generic types + ranker | ranker |
 | Voter | the generic types + voter | voter |
 
-Imports (JSON, CSV, "Create from file") skip questions of a type the category does not offer and say how many. A set can only change category when all its questions fit the new one; any set can become Generic. Traffic light questions in a Generic set work as in a consent set (light, required follow-up on yellow and red), but editing a proposal, the closing overview, the Markdown export and the actions list stay with Consent sets.
+Imports (JSON, CSV, "Create from file") skip questions of a type the category does not offer and say how many. A set can only change category when all its questions fit the new one; any set can become Generic. Whether a traffic light gets the consent workflow is a tick per question, not the category (see Consent workflow).
 
 The question types, as they appear in the JSON import / export:
 
 - **Scale**: `{"text": "…", "min": 1, "max": 5, "lo": "Strongly disagree", "hi": "Strongly agree"}`. Shows mean, median and spread.
 - **Multiple choice**: `{"text": "…", "options": ["Alex", "Team", "…"]}`. Two to eleven options. The presenter sees per-option counts, the most chosen option (ties are shown) and how many different options were chosen. No mean or median, since the options have no order.
 - **Open**: `{"text": "…", "kind": "open", "maxLen": 500}`. One text box and a Submit button; the presenter sees the number of answers before the reveal and the list of answers after it.
-- **Traffic light** (consent sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"]}`. Green, yellow, red; yellow and red require a written follow-up answer, sent with Submit.
+- **Traffic light** (consent and generic sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"], "consent": true}`. Green, yellow, red; yellow and red require a written follow-up answer, sent with Submit. `consent` switches the consent workflow on; left out, it follows the category of the set. CSV: a column `consent` with yes or no.
 - **Dilemma** (dilemma sets): `{"text": "…", "kind": "dilemma", "options": ["Build", "Buy"], "conf": {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo": "Not at all", "hi": "Very"}}`. A choice between exactly two options plus a confidence rating, sent together; a question with more options is multiple choice. The presenter sees per option the count, the share and the mean confidence, with the confidence distribution inside each bar.
 
 - **Ranker** (ranker and generic sets): `{"text": "…", "kind": "ranker", "options": ["Item A", "Item B", "…"]}`. Two to eleven items. Each participant drags the items into order (or uses the arrows), highest priority on top, and sends it with **Submit ranking**. The presenter sees two overviews: the items by **average position** (1 = top; a lower average ranks higher), and a **heat map** of how many people put each item on position 1, 2, 3 …, with a word per item: *Agreed* (nearly everyone put it in the same or the next place), *Mixed* or *Divided* (all over the list), from the spread of its positions. The head shows the agreement on the order for the whole room as a percentage (Kendall's W: 100% when everyone gave the same order).

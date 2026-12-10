@@ -1316,6 +1316,8 @@ Added 23 Nov 2026. Applies to the Firebase backend; demo mode (`?demo=1`) keeps 
 - Stored as `answers[qid] = 1` and `texts[qid] = "2,0,1"` (votes per item, in item order).
 - Result shown as one dot per vote; the dot size follows the highest count (24 px up to 10 votes, down to 6 px above 160) and the dots wrap.
 
+**Changed on 10 Dec 2026 (C):** the consent workflow is a tick per traffic light (`consent: true`) instead of the category. Ticked by default for new traffic lights in a Consent set; a traffic light without the field follows the category (`consentDefault`, applied by `normConfig` when the category is known), and leaving the Consent category writes the ticks down first. A set with at least one proposal shows Finish and the closing overview, which gets a Summary tab for every other question (plain traffic lights included).
+
 **Changed on 10 Dec 2026 (B1):** a Generic set offers every question type, read from `KIND_LABEL` so a type added later is included too. The consent workflow (editing proposals, closing overview, actions) stays with Consent sets.
 
 ---

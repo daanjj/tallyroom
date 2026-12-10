@@ -6,7 +6,7 @@ const C = require("../js/core.js");
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0);
 const seq = (...vals) => { let i = 0; return () => vals[i++ % vals.length]; };
-const tl = (text) => ({ ...C.q(text, 1, 3, "", "", null, true) });
+const tl = (text) => ({ ...C.q(text, 1, 3, "", "", null, true), consent: true }); // a proposal in a consent set
 const vote = (round, answers, texts, t) => ({ round, answers, texts: texts || {}, t: t || NOW });
 
 /* ---------- question sets (A1, A3) ---------- */
@@ -993,4 +993,33 @@ test("ranker and voter: editor checks, files and exports", () => {
   assert.equal(p.questions[1].voting[0].votes, 1); assert.equal(p.answers[0].texts.r, "2,1,3");
   const out = C.resultsCSV(p);
   assert.match(out, /"1\. B; 2\. A; 3\. C"/); assert.match(out, /"B; C"/);
+});
+
+/* ============ consent workflow per traffic light ============ */
+test("consent tick: old proposals follow the category, a tick or no tick is kept, plain lights stay out of the outcome", () => {
+  const plain = { ...C.q("Plain", 1, 3, "", "", null, true), id: "p" }, old = { ...C.q("Old", 1, 3, "", "", null, true), id: "o" };
+  assert.equal(C.isConsent(plain), false);
+  /* no tick yet: a consent set ticks it, any other category does not */
+  assert.equal(C.normConfig({ questions: [{ ...old }] }, "consent").questions[0].consent, true);
+  assert.equal(C.normConfig({ questions: [{ ...old }] }, "generic").questions[0].consent, false);
+  assert.equal(C.normConfig({ questions: [{ ...old, consent: false }] }, "consent").questions[0].consent, false);
+  assert.equal(C.normConfig({ questions: [{ ...old, consent: true }] }, "generic").questions[0].consent, true);
+  assert.equal(C.normConfig({ questions: [{ ...old }] }).questions[0].consent, undefined); // category unknown: left alone
+  /* files */
+  assert.equal(C.exportQ({ ...old, consent: true }).consent, true);
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic", consent: true }).consent, true);
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic" }).consent, undefined);
+  assert.deepEqual(C.csvToQuestions("text,type,consent\nA,traffic,yes\nB,traffic,no\nC,traffic,").map(q => q.consent), [true, false, undefined]);
+  assert.equal(C.shapeQuestion({ ...old, consent: true }, "traffic").consent, true);
+  /* a mixed set: only the ticked one is a proposal with a light and actions */
+  const ticked = { ...C.q("Ticked", 1, 3, "", "", null, true), id: "t", consent: true };
+  const cfg = { questions: [plain, ticked] }, v = (a, b) => ({ round: 1, t: 1, answers: { p: a, t: b }, texts: { p: "why", t: "why" } });
+  const votes = { x: v(3, 3), y: v(1, 2) };
+  const rows = C.consentRows(cfg, {}, votes, "no");
+  assert.deepEqual(rows.map(r => [r.consent, r.status]), [[false, undefined], [true, "red"]]);
+  assert.deepEqual(C.consentTotals(rows), { green: 0, yellow: 0, red: 1, none: 0 });
+  assert.deepEqual(C.actionGroups(cfg, {}, votes, "no", {}).map(g => g.id), ["t"]);
+  const p = C.resultsPayload({ cfg, ses: { round: 1 }, votes, now: 1000, meta: { name: "S", category: "generic" } });
+  assert.equal(p.questions[0].consent, false); assert.equal(p.questions[0].status, undefined); assert.equal(p.questions[1].status, "red");
+  assert.match(C.consentMarkdown(p), /\| 2 \| Ticked \| red/); assert.doesNotMatch(C.consentMarkdown(p), /\| Plain \|/);
 });
