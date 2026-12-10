@@ -110,19 +110,19 @@ A proposal (a ticked traffic light):
 - **Final light**: when the presenter leaves a proposal (Next question or Finish) its light is fixed: red with any red vote, otherwise yellow with any yellow vote, otherwise green.
 - **Closing overview**: as soon as a set has one proposal, the last question shows **Finish** instead of Show summary, and Finish opens the closing overview. Its tabs: **Summary** (every other question, as on the normal summary screen, including plain traffic lights; only when the set has other questions), **Overview** (every proposal and its light), **Details** (the yellow and red proposals, their comments and earlier versions) and **Actions**.
 - **Export as Markdown**: the outcome as a structured `.md` file (overview table, details, earlier versions, all proposals), with fixed English headings.
-- **Actions**: a third tab in the closing overview with every yellow and red remark on the final versions. Per remark the presenter types a follow-up action, an owner and a deadline, or ticks "No action needed". It saves as you type, and **Export actions as Markdown** gives the list per proposal and by deadline. Only the presenter sees it.
+- **Actions**: the last tab of the closing overview with every yellow and red remark on the final versions. Per remark the presenter types a follow-up action, an owner and a deadline, or ticks "No action needed". It saves as you type, and **Export actions as Markdown** gives the list per proposal and by deadline. Only the presenter sees it.
 
 ## Categories and question types
 
-Each set has a category, which decides which question types its editor offers and what "+ Add question" creates:
+Each set has a category, which decides which question types its editor offers and what "+ Add question" creates. Generic is the one to mix types in a single session; the other categories are focused starting points:
 
 | Category | Question types | "+ Add question" gives |
 |---|---|---|
 | Generic | every type: scale, multiple choice, open, traffic light, dilemma, ranker, voter (and any type added later) | scale |
-| Consent | the generic types + traffic light | traffic light |
-| Dilemma | the generic types + dilemma | dilemma |
-| Ranker | the generic types + ranker | ranker |
-| Voter | the generic types + voter | voter |
+| Consent | scale, multiple choice, open + traffic light | traffic light, with the consent workflow ticked |
+| Dilemma | scale, multiple choice, open + dilemma | dilemma |
+| Ranker | scale, multiple choice, open + ranker | ranker |
+| Voter | scale, multiple choice, open + voter | voter |
 
 Imports (JSON, CSV, "Create from file") skip questions of a type the category does not offer and say how many. A set can only change category when all its questions fit the new one; any set can become Generic. Whether a traffic light gets the consent workflow is a tick per question, not the category (see Consent workflow).
 
@@ -132,8 +132,7 @@ The question types, as they appear in the JSON import / export:
 - **Multiple choice**: `{"text": "…", "options": ["Alex", "Team", "…"]}`. Two to eleven options. The presenter sees per-option counts, the most chosen option (ties are shown) and how many different options were chosen. No mean or median, since the options have no order.
 - **Open**: `{"text": "…", "kind": "open", "maxLen": 500}`. One text box and a Submit button; the presenter sees the number of answers before the reveal and the list of answers after it.
 - **Traffic light** (consent and generic sets): `{"text": "…", "kind": "traffic", "options": ["Consent", "Zorg", "Bezwaar"], "consent": true}`. Green, yellow, red; yellow and red require a written follow-up answer, sent with Submit. `consent` switches the consent workflow on; left out, it follows the category of the set. CSV: a column `consent` with yes or no.
-- **Dilemma** (dilemma sets): `{"text": "…", "kind": "dilemma", "options": ["Build", "Buy"], "conf": {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo": "Not at all", "hi": "Very"}}`. A choice between exactly two options plus a confidence rating, sent together; a question with more options is multiple choice. The presenter sees per option the count, the share and the mean confidence, with the confidence distribution inside each bar.
-
+- **Dilemma** (dilemma and generic sets): `{"text": "…", "kind": "dilemma", "options": ["Build", "Buy"], "conf": {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo": "Not at all", "hi": "Very"}}`. A choice between exactly two options plus a confidence rating, sent together; a question with more options is multiple choice. The presenter sees per option the count, the share and the mean confidence, with the confidence distribution inside each bar.
 - **Ranker** (ranker and generic sets): `{"text": "…", "kind": "ranker", "options": ["Item A", "Item B", "…"]}`. Two to eleven items. Each participant drags the items into order (or uses the arrows), highest priority on top, and sends it with **Submit ranking**. The presenter sees two overviews: the items by **average position** (1 = top; a lower average ranks higher), and a **heat map** of how many people put each item on position 1, 2, 3 …, with a word per item: *Agreed* (nearly everyone put it in the same or the next place), *Mixed* or *Divided* (all over the list), from the spread of its positions. The head shows the agreement on the order for the whole room as a percentage (Kendall's W: 100% when everyone gave the same order).
 - **Voter** (voter and generic sets): `{"text": "…", "kind": "voter", "options": ["Item A", "Item B", "…"], "votes": 3, "multi": false}`. Each participant gets `votes` votes (1 to 20) to spread over the items; with `multi` false at most one per item (then `votes` must be lower than the number of items). **Submit votes** works once every vote is used. The presenter sees the items with the most votes first, one dot per vote (all rows the same dot size: bigger with few votes, smaller and wrapping onto more lines with many), with the number, their share of all votes and, when more votes per item are allowed, from how many people.
 
