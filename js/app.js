@@ -4,7 +4,7 @@ const C=window.TRCore, B=window.TRBackend;
 /* the version of the page is the ?v= number behind the file names in index.html, which is raised with every release.
    It shows when the pointer rests on the logo, and as a faint line under the overview */
 const VERSION=(()=>{ try{ const m=/[?&]v=([\w.-]+)/.exec(document.currentScript.src||""); return m?m[1]:""; }catch(e){ return ""; } })();
-const { clamp, fmt, tx, normOptions, isTraffic, isOpen, isDilemma, isRanker, isVoter, kindOf, isOpt, optLabel, q, exportQ, stats, hasAnswers, validAns, normSession, csvToQuestions, TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, DEFAULT_SESSION } = C;
+const { clamp, fmt, tx, normOptions, isTraffic, isOpen, isDilemma, isRanker, isVoter, isWeights, kindOf, isOpt, optLabel, q, exportQ, stats, hasAnswers, validAns, normSession, csvToQuestions, TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, DEFAULT_SESSION } = C;
 const tlPrompt = v => C.followUp(S.cfg, v);
 const qColor = (qu,i,n) => (isTraffic(qu) && TL_COLORS[i]) ? TL_COLORS[i] : rampColor(i,n);
 const qInk = (qu,i,n) => isTraffic(qu) ? (i===1?"#1E1838":"#FFFFFF") : selInk(i,n);
@@ -121,8 +121,8 @@ function chartHTML(qu, vals, opts={}){
   <div class="strip">${strip.join("")}</div>`;
 }
 /* the result of one question, whatever its kind */
-function resultHTML(qu){ return isOpen(qu) ? openAnswersHTML(qu) : isDilemma(qu) ? dilemmaChartHTML(qu) : isRanker(qu) ? rankChartHTML(qu) : isVoter(qu) ? voteChartHTML(qu) : chartHTML(qu, answersFor(qu.id)); }
-const isList = qu => isRanker(qu) || isVoter(qu); // answered with a list (an order, or votes per item) instead of one value
+function resultHTML(qu){ return isOpen(qu) ? openAnswersHTML(qu) : isDilemma(qu) ? dilemmaChartHTML(qu) : isRanker(qu) ? rankChartHTML(qu) : isVoter(qu) ? voteChartHTML(qu) : isWeights(qu) ? weightChartHTML(qu) : chartHTML(qu, answersFor(qu.id)); }
+const isList = qu => isRanker(qu) || isVoter(qu) || isWeights(qu); // answered with a list (an order, votes or percentages per item) instead of one value
 /* ranker: two views of the same rankings. First the items by average position (1 = top), then per item how often it was put
    on each position, as a heat map: one dark block in a row means the room agrees on its place, colour spread over the row
    means opinions differ. The label at the end of each row says the same in a word (see agreementOf in core.js) */
@@ -170,12 +170,25 @@ function voteRowsHTML(qu, vs){ const most=Math.max(1,...vs.items.map(it=>it.vote
     for(let j=0;j<it.votes;j++) dots+=`<i style="--i:${Math.min(j,40)}"></i>`;
     return `<div class="dl-row${it.votes?"":" zero"}"><div class="dl-lab"><b>${it.place}</b>${esc(it.label)}</div><div class="vd" style="--d:${d}px;--c:${c}" title="${it.votes} ${it.votes===1?"vote":"votes"}">${dots}</div>
       <div class="dl-num">${it.votes}<small> · ${vs.total?Math.round(100*it.votes/vs.total):0}%</small>${qu.multi?`<span>from ${it.people} ${it.people===1?"person":"people"}</span>`:""}</div></div>`; }).join(""); }
-/* a ranker or voter in a summary: its result under the row (rankers: by average position; voters: the dots) */
+/* weights: the options by average share, highest first. Also used in the summaries */
+function weightChartHTML(qu){
+  const ws=C.weightStats(currentRoundVotes(),qu), n=ws.n;
+  const top=n?ws.items.filter(it=>it.place===1):[];
+  return `<div class="chart-head">
+    <div class="hero"><span class="num">${n}</span><span class="den">${n===1?"answer":"answers"}</span></div>
+    <div class="stat"><span class="v" style="font-size:17px;max-width:360px">${n?esc(top.length>1?"Tie: "+top.map(it=>it.label).join(" · "):top[0].label):"–"}</span><span class="l">highest weight</span></div>
+    <div class="stat"><span class="v">${n?fmt(top[0].mean,0)+"%":"–"}</span><span class="l">on average</span></div>
+  </div>${n?`<div class="dl">${weightBarsHTML(ws)}</div>`:`<div class="empty">No answers yet.</div><ol class="rk-plain">${qu.options.map(o=>`<li>${esc(tx(o))}</li>`).join("")}</ol>`}`;
+}
+function weightBarsHTML(ws){ const most=Math.max(1,...ws.items.map(it=>it.mean||0));
+  return ws.items.map(it=>`<div class="dl-row${it.mean?"":" zero"}"><div class="dl-lab"><b>${it.place}</b>${esc(it.label)}</div><div class="dl-track"><div class="dl-bar" style="width:${Math.max(it.mean?3:0,Math.round(100*it.mean/most))}%"><i style="--c:${it.place===1?"var(--accent)":"var(--r5)"};flex-grow:1"></i></div></div>
+    <div class="dl-num">${fmt(it.mean,0)}%<small> average</small><span>${it.min===it.max?`everyone ${it.min}%`:`${it.min}–${it.max}%`}</span></div></div>`).join(""); }
+/* a ranker, voter or weights question in a summary: its result under the row (rankers: by average position; voters: the dots; weights: by average share) */
 function sumVizHTML(qu){ if(!isList(qu)) return "";
-  const rv=currentRoundVotes(), st=isRanker(qu)?C.rankStats(rv,qu):C.voteStats(rv,qu); if(!st.n) return "";
-  return `<div class="sum-viz dl">${isRanker(qu)?rankBarsHTML(st):voteRowsHTML(qu,st)}</div>`; }
+  const rv=currentRoundVotes(), st=isRanker(qu)?C.rankStats(rv,qu):isWeights(qu)?C.weightStats(rv,qu):C.voteStats(rv,qu); if(!st.n) return "";
+  return `<div class="sum-viz dl">${isRanker(qu)?rankBarsHTML(st):isWeights(qu)?weightBarsHTML(st):voteRowsHTML(qu,st)}</div>`; }
 /* what this participant answered, in words */
-function myListWords(qu, mine){ return isRanker(qu) ? "Your ranking: "+C.rankingWords(qu, C.rankingOf(mine,qu)) : "Your votes: "+C.ballotWords(qu, C.ballotOf(mine,qu)); }
+function myListWords(qu, mine){ return isWeights(qu) ? "Your weights: "+C.weightsWords(qu, C.weightsOf(mine,qu)) : isRanker(qu) ? "Your ranking: "+C.rankingWords(qu, C.rankingOf(mine,qu)) : "Your votes: "+C.ballotWords(qu, C.ballotOf(mine,qu)); }
 function openAnswersHTML(qu){
   const list=Object.values(currentRoundVotes()).filter(v=>validAns(v,qu)!=null).sort((a,b)=>(a.t||0)-(b.t||0)).map(v=>({text:String(v.texts[qu.id]).trim(), ...(C.isNamed(namedMode())?{name:nameLabel(v)}:{})}));
   return `<div class="chart-head"><div class="hero"><span class="num">${list.length}</span><span class="den">${list.length===1?"answer":"answers"}</span></div></div>
@@ -201,6 +214,7 @@ function dilemmaChartHTML(qu){
 function sumNote(r){ const qu=r.qu;
   if(isOpen(qu)) return "open question";
   if(isRanker(qu)){ const rs=C.rankStats(currentRoundVotes(),qu); return `ranker, ${qu.options.length} items${rs.n?` · on top: ${esc(rs.items[0].label)} (average ${fmt(rs.items[0].mean)})`:""}`; }
+  if(isWeights(qu)){ const ws=C.weightStats(currentRoundVotes(),qu); return `weights, ${qu.options.length} options${ws.n?` · highest: ${esc(ws.items[0].label)} (${fmt(ws.items[0].mean,0)}% on average)`:""}`; }
   if(isVoter(qu)){ const vs=C.voteStats(currentRoundVotes(),qu); const nv=qu.votes||C.VOTES_DEFAULT; return `voter, ${nv} ${nv===1?"vote":"votes"} each${vs.n?` · most votes: ${esc(vs.items[0].label)} (${vs.items[0].votes})`:""}`; }
   if(isDilemma(qu)){ const ds=C.dilemmaStats(currentRoundVotes(),qu); return `dilemma, ${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))} · mean confidence ${fmt(ds.mean)}`:""}`; }
   return isOpt(qu) ? `${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))}`:""}` : `scale ${qu.min}–${qu.max}`; }
@@ -305,7 +319,7 @@ function render(bg){
     html=notice("This question set does not exist (any more)", "Ask the presenter for a new link or QR code."+(S.be&&S.be.isHost?` <a href="${esc(urlFor())}">Manage question sets</a>`:"")); }
   else if(S.meta===undefined || !S.cfg || !S.ses){ html=notice("", "Connecting…", true); }
   else { applyTheme(S.meta.accent); document.title=header(); host = S.me.isHost && S.ui.view!=="participant"; }
-  const ae=document.activeElement, keep = (ae && ae.classList && (ae.classList.contains("tl-fu-in")||ae.classList.contains("open-in")||ae.classList.contains("act-in")||ae.id==="nameIn"||ae.id==="siEmail"||ae.id==="siPass"||ae.id==="spEmail")) ? {id:ae.id, a:ae.selectionStart, b:ae.selectionEnd} : null;
+  const ae=document.activeElement, keep = (ae && ae.classList && (ae.classList.contains("tl-fu-in")||ae.classList.contains("open-in")||ae.classList.contains("act-in")||ae.classList.contains("wt-in")||ae.id==="nameIn"||ae.id==="siEmail"||ae.id==="siPass"||ae.id==="spEmail")) ? {id:ae.id, a:ae.selectionStart, b:ae.selectionEnd, wt:ae.classList.contains("wt-in")?ae.value:null} : null;
   const mc=document.querySelector("#modal .card"), mTop=mc?mc.scrollTop:0, wTop=window.scrollY;
   if(html==null) html = host ? hostHTML() : (expired() ? expiredHTML() : participantHTML());
   /* a background update that changes nothing on screen (a heartbeat, the clock) leaves the page alone: rebuilding it replays the chart animations, which shows as a flash */
@@ -313,7 +327,7 @@ function render(bg){
   lastHTML=html;
   if(same) app.querySelectorAll(":scope > #modal, :scope > #dlg, :scope > .save-err").forEach(n=>n.remove());
   else { S.rendering=true; try{ app.innerHTML = html; } finally { S.rendering=false; } }
-  if(keep && !same){ const el=document.getElementById(keep.id); if(el){ el.focus(); try{ el.setSelectionRange(keep.a,keep.b); }catch(e){} } }
+  if(keep && !same){ const el=document.getElementById(keep.id); if(el){ if(keep.wt!=null) el.value=keep.wt; el.focus(); try{ el.setSelectionRange(keep.a,keep.b); }catch(e){} } } // a percentage being typed is kept until it is applied
   if(host){ if(!same) afterHost(); paginateTL(); }
   clearTimeout(typT); if(host && !S.review){ const left=C.typingExpiry(S.votes, nowS()); if(left) typT=setTimeout(renderBg, left+300); }
   if(S.ui.configOpen) app.insertAdjacentHTML("beforeend", configHTML());
@@ -552,12 +566,27 @@ function voteInputHTML(qu){ const c=vtDraft(qu), saved=C.ballotOf(myVotes(),qu),
     <p class="meta rk-help">${qu.multi?"Spread your votes over the items. You can give one item more than one vote.":"Give your votes to the items that matter most, one vote per item."}</p>
     <div class="vt-list">${rows}</div>
     <div class="controls" style="margin-top:16px"><button class="btn primary" data-act="vtSubmit" data-q="${qid}" ${!left&&dirty?"":"disabled"}>${saved?"Update votes":"Submit votes"}</button>${left?`<small class="meta">Use all ${total} votes to submit.</small>`:saved&&dirty?`<small style="color:var(--warn);font-weight:700">Changed, not sent yet.</small>`:""}</div>`; }
-function answerHint(qu){ return isRanker(qu) ? "Put the items in order and tap Submit ranking." : isVoter(qu) ? "Give all your votes and tap Submit votes." : isOpen(qu) ? "Type your answer and tap Submit." : isDilemma(qu) ? "Choose an option and your confidence, then tap Submit." : isOpt(qu) ? "Tap an option to answer." : "Tap a number to answer."; }
+/* weights: one box per option, together always 100%. Changing a box moves the difference to the next option (see
+   rebalanceWeights in core.js); the boxes are updated in place, so the cursor stays where the participant put it */
+function wtDraft(qu){ const d=(S.ui.wt||{})[txKey(qu.id)]; if(d && d.length===qu.options.length) return d;
+  const saved=C.weightsOf(myVotes(),qu); return saved ? saved.slice() : C.weightsStart(qu.options.length); }
+function weightsInputHTML(qu){ const w=wtDraft(qu), saved=C.weightsOf(myVotes(),qu), dirty=!saved || w.join()!==saved.join(), qid=esc(qu.id);
+  const rows=qu.options.map((o,j)=>`<label class="wt-row"><span class="vt-lab">${esc(tx(o))}</span><span class="wt-box"><input type="number" class="wt-in" data-q="${qid}" data-i="${j}" id="wt_${qid}_${j}" value="${w[j]}" min="0" max="100" step="1" inputmode="numeric" aria-label="Percentage for ${esc(tx(o))}">%</span></label>`).join("");
+  return `<p class="meta rk-help">Divide 100% over the options. When you change one, the next option takes up the difference.</p>
+    <div class="vt-list">${rows}</div>
+    <div class="controls" style="margin-top:16px"><button class="btn primary" data-act="wtSubmit" data-q="${qid}" id="wts_${qid}" ${dirty?"":"disabled"}>${saved?"Update weights":"Submit weights"}</button><small id="wtn_${qid}" style="color:var(--warn);font-weight:700">${saved&&dirty?"Changed, not sent yet.":""}</small></div>`; }
+function wtApply(inp){ const qu=S.cfg && S.cfg.questions.find(x=>x.id===inp.dataset.q); if(!qu) return;
+  const w=C.rebalanceWeights(wtDraft(qu), +inp.dataset.i, inp.value); S.ui.wt=S.ui.wt||{}; S.ui.wt[txKey(qu.id)]=w;
+  w.forEach((x,j)=>{ const el=document.getElementById(`wt_${qu.id}_${j}`); if(el && el.value!==String(x)) el.value=x; });
+  const saved=C.weightsOf(myVotes(),qu), dirty=!saved || w.join()!==saved.join(), b=document.getElementById("wts_"+qu.id), m=document.getElementById("wtn_"+qu.id);
+  if(b) b.disabled=!dirty; if(m) m.textContent=saved&&dirty?"Changed, not sent yet.":""; }
+function answerHint(qu){ return isWeights(qu) ? "Divide 100% over the options and tap Submit weights." : isRanker(qu) ? "Put the items in order and tap Submit ranking." : isVoter(qu) ? "Give all your votes and tap Submit votes." : isOpen(qu) ? "Type your answer and tap Submit." : isDilemma(qu) ? "Choose an option and your confidence, then tap Submit." : isOpt(qu) ? "Tap an option to answer." : "Tap a number to answer."; }
 function scaleHTML(qu, chosen){
   if(isOpen(qu)) return openInputHTML(qu);
   if(isDilemma(qu)) return dilemmaInputHTML(qu);
   if(isRanker(qu)) return rankInputHTML(qu);
   if(isVoter(qu)) return voteInputHTML(qu);
+  if(isWeights(qu)) return weightsInputHTML(qu);
   const pts=qu.max-qu.min+1; let b="";
   if(isOpt(qu)){
     for(let v=qu.min,i=0;v<=qu.max;v++,i++){ b+=`<button data-act="vote" data-q="${esc(qu.id)}" data-v="${v}" class="${chosen===v?"on":""}" style="--c:${qColor(qu,i,pts)};--sel-ink:${qInk(qu,i,pts)}" aria-pressed="${chosen===v}"><b>${v}</b><span>${esc(tx(qu.options[i]))}</span></button>`; }
@@ -680,6 +709,7 @@ function qFieldsHTML(qu,i,cat){ const k=kindOf(qu), kinds=[...C.catRules(cat).ki
   else if(k==="traffic") body=opts("Button labels for green, yellow, red (3 lines, optional)",esc(TL_LABELS.join("\n")).replace(/\n/g,"&#10;"))
     +`<div class="field"><label class="meta" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="qcs${i}" data-q="${i}" data-k="consent" ${qu.consent?"checked":""} style="margin-top:3px"> <span><b style="color:var(--ink)">Consent workflow</b>: the presenter can edit the proposal and start a re-vote, its light is fixed when you move on, and Finish opens the closing overview with details, actions and the Markdown export.</span></label></div>`;
   else if(k==="ranker") body=opts("Items to put in order, one per line (2 to 11)","Item A&#10;Item B&#10;Item C");
+  else if(k==="weights") body=opts("Options to divide 100% over, one per line (2 to 11)","Option A&#10;Option B&#10;Option C");
   else if(k==="voter") body=opts("Items to vote on, one per line (2 to 11)","Item A&#10;Item B&#10;Item C")
     +`<div class="row"><div class="field"><label for="qvn${i}">Votes per participant</label><input type="number" id="qvn${i}" data-q="${i}" data-k="votes" value="${qu.votes||C.VOTES_DEFAULT}" min="1" max="${C.VOTES_MAX}"></div>
       <div class="field"><label for="qvm${i}">More than one vote on the same item</label><label class="meta" style="display:flex;gap:8px;align-items:center;min-height:40px"><input type="checkbox" id="qvm${i}" data-q="${i}" data-k="multi" ${qu.multi?"checked":""}> Allowed</label></div></div>`;
@@ -698,8 +728,8 @@ function configHTML(){
       <div class="head"><span class="qnum">Question ${i+1}</span><button class="btn sm ghost" data-act="qUp" data-i="${i}" ${i===0?"disabled":""} title="Move up">↑</button><button class="btn sm ghost" data-act="qDown" data-i="${i}" ${i===d.questions.length-1?"disabled":""} title="Move down">↓</button><button class="btn sm danger" data-act="qDel" data-i="${i}">Remove</button></div>
       <textarea data-q="${i}" data-k="text" id="qt${i}" placeholder="Statement or question">${esc(tx(qu.text))}</textarea>
       ${qFieldsHTML(qu,i,cat)}</div>`).join("")}</div>
-    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, traffic, dilemma, ranker or voter; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>, for a voter <b>votes</b> and <b>multi</b> (yes to allow more votes on one item), and for a traffic light <b>consent</b> (yes or no; empty follows the category). Comma or semicolon both work.</div>
-    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"]}. Open: {"text","kind":"open"}. Traffic light: {"text","kind":"traffic","consent":true} (consent: the consent workflow; left out, it follows the category). Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Ranker: {"text","kind":"ranker","options":[…]}. Voter: {"text","kind":"voter","options":[…],"votes":3,"multi":false}. Types this set does not offer are skipped. With traffic-light questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
+    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, traffic, dilemma, ranker, voter or weights; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>, for a voter <b>votes</b> and <b>multi</b> (yes to allow more votes on one item), and for a traffic light <b>consent</b> (yes or no; empty follows the category). Comma or semicolon both work.</div>
+    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"]}. Open: {"text","kind":"open"}. Traffic light: {"text","kind":"traffic","consent":true} (consent: the consent workflow; left out, it follows the category). Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Ranker: {"text","kind":"ranker","options":[…]}. Voter: {"text","kind":"voter","options":[…],"votes":3,"multi":false}. Weights: {"text","kind":"weights","options":[…]}. Types this set does not offer are skipped. With traffic-light questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
     <div class="meta">Header, colour and expiry date are under Settings in the top bar. Changing a question's scale after people answered keeps their answers; removing a question drops its answers.</div>
     <div class="controls"><button class="btn primary" data-act="cfgSave">Save</button><button class="btn ghost" data-act="cfgClose">Cancel</button></div>
   </div></div>`;
@@ -1048,7 +1078,7 @@ function setDlgHTML(d){ const f={...d.f, ...(d.draft||{})}, isNew=!d.id, acc=C.n
     <div class="field"><label>Accent colour</label><div class="swatches">${C.ACCENT_PRESETS.map(([n,hex])=>`<button type="button" class="sw${hex===acc?" on":""}" data-act="dlgAccent" data-v="${hex}" style="background:${hex}" title="${n}" aria-label="${n}"></button>`).join("")}
       <label class="sw-custom">Other <input type="color" id="dlgColor" value="${acc.toLowerCase()}" aria-label="Pick another accent colour"></label></div></div>
     <div class="field"><label for="dlgCat">Category</label><select id="dlgCat">${C.CATEGORIES.map(c=>`<option value="${c}" ${f.category===c?"selected":""}>${cap(c)}</option>`).join("")}</select>
-      <div class="meta">Decides which question types the set offers and what "+ Add question" creates. Generic offers every type. The others offer scale, multiple choice and open, plus their own: Consent the traffic light (with editing of proposals and a closing overview), Dilemma the dilemma question (a choice between two options, plus confidence), Ranker the ranker (put items in order), Voter the voter (spread a number of votes over items).</div></div>
+      <div class="meta">Decides which question types the set offers and what "+ Add question" creates. Generic offers every type. The others offer scale, multiple choice and open, plus their own: Consent the traffic light (with editing of proposals and a closing overview), Dilemma the dilemma question (a choice between two options, plus confidence), Ranker the ranker (put items in order), Voter the voter (spread a number of votes over items), Weights the weights question (divide 100% over options).</div></div>
     <div class="field"><label for="dlgNamed">Named respondents</label><select id="dlgNamed">${[["no","No: participants answer anonymously"],["yes","Yes: participants type their name"],["random","Random: each participant gets a name such as k1"]].map(([val,l])=>`<option value="${val}" ${(f.named||"no")===val?"selected":""}>${l}</option>`).join("")}</select>
       <div class="meta">With Yes or Random the presenter sees the name with comments and open answers, and in the exports.</div></div>
     ${!isNew && C.canControl(f, meNow()) ? `<div class="field"><label for="dlgVis">Visible to other users</label><select id="dlgVis"><option value="private" ${f.visibility!=="public"?"selected":""}>Private: not listed for other users</option><option value="public" ${f.visibility==="public"?"selected":""}>Public: every user can view the questions and duplicate the set</option></select>
@@ -1239,8 +1269,8 @@ app.addEventListener("click", e=>{
   const act=b.dataset.act, v=b.dataset.v, id=b.dataset.id, ses=S.ses, Q=S.cfg?S.cfg.questions:[];
   const menu=b.closest("details.menu"); if(menu) menu.removeAttribute("open");
   /* an expired set is read-only: paging through results stays local, nothing that changes the room is allowed */
-  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
-  if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
+  if(S.route==="set" && expired() && ["start","reset","hardReset","config","mode","reviewPublish","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit","rejoin","qEdit","nameSave"].includes(act)){ alert("This question set has expired. Extend it first."); return; }
+  if(S.review && ["reset","hardReset","vote","openSubmit","dlSubmit","rkSubmit","vtSubmit","wtSubmit"].includes(act)){ alert("Not while you are reviewing saved results. Exit review first."); return; }
   switch(act){
     /* the logo: on the overview itself it only shows the question sets again, elsewhere the link goes there */
     case "home": if(S.route==="home" && !e.metaKey && !e.ctrlKey && !e.shiftKey){ e.preventDefault(); S.ui.homeTab="sets"; S.ui.homeNote=""; S.ui.dlg=null; render(); } break;
@@ -1305,11 +1335,11 @@ app.addEventListener("click", e=>{
     case "vtStep": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const c=vtDraft(qu).slice(), j=+b.dataset.i, d=+b.dataset.d, total=qu.votes||C.VOTES_DEFAULT;
       const x=(c[j]||0)+d; if(x<0 || (!qu.multi && x>1) || c.reduce((a,y)=>a+y,0)+d>total) break;
       c[j]=x; S.ui.vt=S.ui.vt||{}; S.ui.vt[txKey(qu.id)]=c; render(); break; }
-    case "rkSubmit": case "vtSubmit": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const mine=myVotes(), key=txKey(qu.id);
-      const val = act==="rkSubmit" ? C.encodeRanking(rkDraft(qu)) : C.encodeBallot(vtDraft(qu));
+    case "rkSubmit": case "vtSubmit": case "wtSubmit": { const qu=Q.find(x=>x.id===b.dataset.q); if(!qu) break; const mine=myVotes(), key=txKey(qu.id);
+      const val = act==="rkSubmit" ? C.encodeRanking(rkDraft(qu)) : act==="wtSubmit" ? C.encodeWeights(wtDraft(qu)) : C.encodeBallot(vtDraft(qu));
       const next={...mine, round:S.ses.round, answers:{...mine.answers,[qu.id]:1}, texts:{...(mine.texts||{}),[qu.id]:val}, t:Date.now()};
       if(validAns(next,qu)==null) break; // a voter with votes left
-      if(S.ui.rk) delete S.ui.rk[key]; if(S.ui.vt) delete S.ui.vt[key];
+      if(S.ui.rk) delete S.ui.rk[key]; if(S.ui.vt) delete S.ui.vt[key]; if(S.ui.wt) delete S.ui.wt[key];
       putMine(next); const moved=validAns(mine,qu)==null && pqAdvance(qu.id); render(); if(moved) window.scrollTo(0,0); write(()=>S.backend.setVotes(S.me.id,next)); break; }
     case "config": S.ui.draft=JSON.parse(JSON.stringify(S.cfg)); S.ui.configOpen=true; render(); break;
     case "cfgClose": S.ui.configOpen=false; S.ui.draft=null; S.ui.jsonText=null; S.ui.jsonOpen=false; render(); break;
@@ -1390,6 +1420,7 @@ app.addEventListener("click", e=>{
   }
 });
 app.addEventListener("change", e=>{ const inp=e.target;
+  if(inp && inp.classList && inp.classList.contains("wt-in")){ wtApply(inp); return; }
   if(inp && inp.classList && inp.classList.contains("act-in")){ const key=inp.dataset.key;
     if(inp.dataset.f==="none"){ actSet(key,"none",inp.checked); actSave(key); render(); } else { actSet(key,inp.dataset.f,inp.value); actSave(key,true); }
     return; }
@@ -1422,6 +1453,7 @@ app.addEventListener("keydown", e=>{ if(e.key==="Enter" && e.target && e.target.
   if(e.key==="Enter" && e.target && e.target.id==="shareIn"){ e.preventDefault(); shareAdd(); return; }
   if(e.key==="Enter" && e.target && (e.target.id==="uName" || e.target.id==="uEmail")){ e.preventDefault(); if(S.ui.dlg && S.ui.dlg.type==="userAdd") saveAddUserDlg(); else saveUserDlg(); return; }
   if(e.key==="Enter" && e.target && (e.target.id==="pwNew" || e.target.id==="pwNew2" || e.target.id==="pwCur")){ e.preventDefault(); if(S.route==="setpw") doSetPw(); else savePwDlg(); return; }
+  if(e.key==="Enter" && e.target && e.target.classList && e.target.classList.contains("wt-in")){ e.preventDefault(); wtApply(e.target); e.target.select(); return; }
   if(e.key==="Enter" && e.target && e.target.id==="spEmail"){ e.preventDefault(); doResend(); return; }
   if(e.key!=="Escape") return; if(S.ui.dlg){ closeDlg(); return; } if(S.ui.configOpen){ S.ui.configOpen=false; S.ui.jsonText=null; render(); } });
 app.addEventListener("toggle", e=>{ if(e.target && e.target.id==="cfgJsonBox") S.ui.jsonOpen=e.target.open; if(e.target && e.target.id==="waitBox" && !S.rendering) S.ui.waitOpen=e.target.open; }, true);

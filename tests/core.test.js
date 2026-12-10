@@ -387,7 +387,7 @@ test("D1 random names: letter plus one digit, unique within the set", () => {
 const kinds = { scale: () => C.q("S", 1, 5, "", ""), options: () => C.q("O", 1, 2, "", "", ["A", "B"]), open: () => C.qOpen("Open"),
   traffic: () => tl("T"), dilemma: () => C.qDilemma("D", ["A", "B"]) };
 test("B1 category table: which question types each category offers and what '+ Add question' gives", () => {
-  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter"]); // every type, also later ones
+  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter", "weights"]); // every type, also later ones
   assert.deepEqual(C.catRules("generic").kinds, Object.keys(C.KIND_LABEL));
   assert.deepEqual(C.catRules("consent").kinds, ["scale", "options", "open", "traffic"]);
   assert.deepEqual(C.catRules("dilemma").kinds, ["scale", "options", "open", "dilemma"]);
@@ -993,6 +993,39 @@ test("ranker and voter: editor checks, files and exports", () => {
   assert.equal(p.questions[1].voting[0].votes, 1); assert.equal(p.answers[0].texts.r, "2,1,3");
   const out = C.resultsCSV(p);
   assert.match(out, /"1\. B; 2\. A; 3\. C"/); assert.match(out, /"B; C"/);
+});
+
+/* ============ weights ============ */
+test("weights: changing one box moves the difference to the next option, so the total stays 100", () => {
+  let w = C.weightsStart(3); assert.deepEqual(w, [100, 0, 0]);
+  const steps = [[0, 80, [80, 20, 0]], [1, 10, [80, 10, 10]], [0, 70, [70, 20, 10]], [2, 0, [70, 30, 0]], // the examples from the request
+    [0, 95, [95, 5, 0]], [2, 100, [0, 0, 100]], [1, 150, [0, 100, 0]], [1, -5, [0, 0, 100]], [0, "abc", [0, 0, 100]], [0, 33.4, [33, 0, 67]]];
+  for (const [i, x, want] of steps) { w = C.rebalanceWeights(w, i, x); assert.deepEqual(w, want, `${i}=${x}`); assert.equal(w.reduce((a, b) => a + b, 0), 100); }
+});
+
+test("weights: only whole percentages that add up to 100 count; stats sort by average share", () => {
+  const qu = { ...C.qWeights("Budget", ["A", "B", "C"]), id: "w1" };
+  const vote = t => ({ round: 1, answers: { w1: 1 }, texts: { w1: t }, t: 1 });
+  assert.equal(C.validAns(vote("70,20,10"), qu), 1);
+  assert.equal(C.validAns(vote("70,20,20"), qu), null);   // 110
+  assert.equal(C.validAns(vote("70,30"), qu), null);      // an option missing
+  assert.equal(C.validAns(vote("70.5,19.5,10"), qu), null);
+  assert.equal(C.validAns(vote("120,-20,0"), qu), null);
+  const ws = C.weightStats({ a: vote("70,20,10"), b: vote("10,50,40"), c: vote("40,50,10") }, qu);
+  assert.equal(ws.n, 3);
+  assert.deepEqual(ws.items.map(it => [it.label, it.mean, it.min, it.max, it.place]), [["A", 40, 10, 70, 1], ["B", 40, 20, 50, 1], ["C", 20, 10, 40, 3]]);
+  assert.equal(C.weightsWords(qu, [70, 20, 10]), "A 70%; B 20%; C 10%");
+  /* editor, files, category and exports */
+  assert.match(C.questionProblems([C.qWeights("x", ["only"])])[0], /Question 1: add at least two options/);
+  assert.equal(C.qFromObj(C.exportQ(qu)).kind, "weights");
+  assert.equal(C.csvToQuestions("text;type;options\nSplit;weights;A|B")[0].kind, "weights");
+  assert.equal(C.kindOf(C.shapeQuestion({ text: "t", options: ["A", "B"] }, "weights")), "weights");
+  assert.deepEqual(C.catRules("weights"), { kinds: ["scale", "options", "open", "weights"], add: "weights" });
+  assert.equal(C.normMeta({ name: "x", category: "weights" }).category, "weights");
+  const p = C.resultsPayload({ cfg: { questions: [qu] }, ses: { round: 1 }, now: 1000, meta: { name: "S", category: "weights" },
+    votes: { x: vote("70,20,10"), y: vote("30,60,10") } });
+  assert.equal(p.questions[0].mostChosen, "A"); assert.deepEqual(p.questions[0].weights[0], { option: "A", mean: 50, min: 30, max: 70, place: 1 });
+  assert.match(C.resultsCSV(p), /"A 70%; B 20%; C 10%"/);
 });
 
 /* ============ consent workflow per traffic light ============ */

@@ -348,3 +348,8 @@ a{color:var(--accent-text)}
 .sum-row .sum-viz .dl-lab{font-size:15px}
 .sum-row .sum-viz .dl-track{height:18px}
 .sum-row .sum-viz .dl-num{font-size:16px}
+/* weights: one percentage box per option, together always 100% */
+.wt-row{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 14px;border:2px solid var(--line-2);border-radius:14px;background:var(--surface);color:var(--ink)}
+.wt-row:focus-within{border-color:var(--accent)}
+.wt-box{display:inline-flex;align-items:center;gap:4px;font-family:var(--display);font-weight:800;font-size:17px;color:var(--ink-2)}
+.wt-in{width:76px;height:44px;padding:0 8px;text-align:right;font:inherit;font-size:20px;color:var(--ink);border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2)}

@@ -7,7 +7,7 @@ usage: make_questions.py INPUT OUTPUT.json [--name NAME] [--header HEADER] [--na
 
 INPUT is either
   * a .json spec: {"name", "header", "named", "category", "accent", "mode", "followUps": {"yellow", "red"},
-    "questions": [{"text": "...", "kind": "scale|options|open|traffic|dilemma|ranker|voter", ...}]}
+    "questions": [{"text": "...", "kind": "scale|options|open|traffic|dilemma|ranker|voter|weights", ...}]}
     (command-line options override the spec's set fields), or
   * a text file with one question per line (bullets/numbering are stripped), all of --kind (default traffic).
     Kinds that need options or items cannot come from a text file.
@@ -18,9 +18,9 @@ traffic lights only beside scale/multiple choice/open questions becomes Consent,
 """
 import argparse, json, re, sys
 
-KINDS = ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter"]
+KINDS = ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter", "weights"]
 BASE = {"scale", "options", "open"}
-SPECIAL = {"consent": "traffic", "dilemma": "dilemma", "ranker": "ranker", "voter": "voter"}
+SPECIAL = {"consent": "traffic", "dilemma": "dilemma", "ranker": "ranker", "voter": "voter", "weights": "weights"}
 CATEGORIES = ["generic", *SPECIAL]
 TL_LABELS = ["Consent", "Zorg", "Bezwaar"]
 TL_YELLOW = "Welke zorg heb je en wat stel je voor om te doen?"
@@ -29,7 +29,8 @@ CONF = {"text": "How confident are you in your choice?", "min": 1, "max": 5, "lo
 MAX_OPTIONS, OPEN_MAX, VOTES_DEFAULT, VOTES_MAX = 11, 500, 3, 20
 ALIASES = {"likert": "scale", "multiple choice": "options", "multiple-choice": "options", "choice": "options",
            "open question": "open", "traffic light": "traffic", "traffic-light": "traffic", "consent": "traffic",
-           "rank": "ranker", "ranking": "ranker", "vote": "voter", "votes": "voter", "dot voting": "voter"}
+           "rank": "ranker", "ranking": "ranker", "vote": "voter", "votes": "voter", "dot voting": "voter",
+           "weight": "weights", "percentages": "weights", "distribute": "weights", "split": "weights"}
 
 
 def as_int(v, what, problems, lo, hi):
@@ -108,6 +109,10 @@ def question(x, i, problems, plain):
     elif kind == "ranker":
         if len(opts) < 2:
             problems.append(f"{where}: needs at least two items to rank")
+        out["options"] = opts
+    elif kind == "weights":
+        if len(opts) < 2:
+            problems.append(f"{where}: needs at least two options to divide 100% over")
         out["options"] = opts
     elif kind == "voter":
         if len(opts) < 2:

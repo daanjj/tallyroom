@@ -1,5 +1,5 @@
 {
  "name": "tallyroom-questions",
- "description": "Create a Tallyroom questions file (JSON) with any mix of question types (scale, multiple choice, open, traffic light / consent, dilemma, ranker, voter), ready to import via \"New question set → Create from file\". Use when the user wants to make, convert or draft questions, a question set, a consent round, a poll, a ranking or a dot vote for Tallyroom.",
- "version": "1.0.0"
+ "description": "Create a Tallyroom questions file (JSON) with any mix of question types (scale, multiple choice, open, traffic light / consent, dilemma, ranker, voter, weights), ready to import via \"New question set → Create from file\". Use when the user wants to make, convert or draft questions, a question set, a consent round, a poll, a ranking, a dot vote or a percentage split for Tallyroom.",
+ "version": "1.1.0"
 }

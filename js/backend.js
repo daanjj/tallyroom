@@ -109,9 +109,11 @@ function makeDemoBackend(isHost, role){
         v.answers[qu.id]=val; if(qu.kind==="traffic"){ if(v.texts){ v.texts={...v.texts}; delete v.texts[qu.id]; } if((qu.rev||1)>1) v.revs={...(v.revs||{}),[qu.id]:qu.rev}; }
         if(qu.kind==="traffic" && val!==1){ v.texts={...(v.texts||{})}; v.texts[qu.id]=(val===2?"Demo concern from ":"Demo objection from ")+n; }
         if(qu.kind==="open"){ v.answers[qu.id]=1; v.texts={...(v.texts||{})}; v.texts[qu.id]="Demo answer from "+n+(i%3===0?", with a second line\nto show how longer answers wrap":""); }
-        if(qu.kind==="ranker" || qu.kind==="voter"){ const k=(qu.options||[]).length; v.answers[qu.id]=1; v.texts={...(v.texts||{})}; // earlier items tend to come out on top, with some noise
+        if(qu.kind==="ranker" || qu.kind==="voter" || qu.kind==="weights"){ const k=(qu.options||[]).length; v.answers[qu.id]=1; v.texts={...(v.texts||{})}; // earlier items tend to come out on top, with some noise
           const order=Array.from({length:k},(_,x)=>x+1).map(x=>({x, s:x+(Math.random()-0.5)*k*0.9})).sort((a,b)=>a.s-b.s).map(o=>o.x);
           if(qu.kind==="ranker") v.texts[qu.id]=order.join(",");
+          else if(qu.kind==="weights"){ const raw=order.map((it,p)=>({it, r:(k-p)*(0.5+Math.random())})), sum=raw.reduce((a,x)=>a+x.r,0), w=Array(k).fill(0);
+            raw.forEach(x=>{ w[x.it-1]=Math.floor(100*x.r/sum); }); w[order[0]-1]+=100-w.reduce((a,b)=>a+b,0); v.texts[qu.id]=w.join(","); }
           else { const c=Array(k).fill(0), total=qu.votes||C.VOTES_DEFAULT; for(let t=0;t<total;t++){ const it=qu.multi ? order[Math.min(k-1,Math.floor(Math.random()*Math.random()*k))] : order[t]; c[it-1]++; } v.texts[qu.id]=c.join(","); } }
         if(qu.kind==="dilemma"){ const cf=qu.conf||C.DEFAULT_CONF; v.conf={...(v.conf||{})}; v.conf[qu.id]=cf.min+Math.round(Math.random()*(cf.max-cf.min)); }
         v.t=Date.now(); put(n,v); }, 500+400*i+150*j))); } }
