@@ -19,22 +19,50 @@ const TL_LABELS=["Consent","Zorg","Bezwaar"], TL_COLORS=["#2E9E5B","#F2B705","#D
 const TL_Q_YELLOW="Welke zorg heb je en wat stel je voor om te doen?", TL_Q_RED="Welk bezwaar heb je en wat is je voorstel om dat bezwaar te adresseren?";
 function normOptions(x){ if(!x) return []; if(typeof x==="string") x=x.split(/\r?\n/); if(!Array.isArray(x)) x=Object.values(x); return x.map(o=>String((o&&typeof o==="object")?(o.label??o.text??""):o??"").trim()).filter(Boolean).slice(0,11); }
 const newQid = () => "q"+Math.random().toString(36).slice(2,8);
-const isTraffic = qu => !!qu && qu.kind==="traffic";
+/* a consent question: a proposal answered with a traffic light (consent, concern, objection), with the consent workflow:
+   edit and re-vote, a final light, the closing overview and actions. Stored as kind "consent".
+   Before this kind existed it was kind "traffic" with a consent tick; see migrateQuestion */
+const isTraffic = qu => !!qu && qu.kind==="consent";
+const isConsent = isTraffic;
 const isOpen = qu => !!qu && qu.kind==="open";
 const isDilemma = qu => !!qu && qu.kind==="dilemma";
 const isRanker = qu => !!qu && qu.kind==="ranker";
-/* a traffic light with the consent workflow ticked: edit and re-vote, a final light, the closing overview and actions.
-   Without the tick it is a plain traffic light. A traffic light from before the tick existed counts as ticked in a consent
-   set (consentDefault, applied by normConfig when it knows the category) */
-const isConsent = qu => isTraffic(qu) && qu.consent===true;
-function consentDefault(questions, cat){ return (questions||[]).map(qu=>(isTraffic(qu) && typeof qu.consent!=="boolean") ? {...qu, consent:cat==="consent"} : qu); }
 const isVoter = qu => !!qu && qu.kind==="voter";
 const isWeights = qu => !!qu && qu.kind==="weights";
 /* questions answered by picking one labelled option (a dilemma adds a confidence rating on top) */
-const isOpt = qu => !!qu && (qu.kind==="options"||qu.kind==="traffic"||qu.kind==="dilemma") && Array.isArray(qu.options) && qu.options.length>=2;
-const kindOf = qu => isTraffic(qu) ? "traffic" : isDilemma(qu) ? "dilemma" : isOpen(qu) ? "open" : isRanker(qu) ? "ranker" : isVoter(qu) ? "voter" : isWeights(qu) ? "weights" : (qu && qu.kind==="options") ? "options" : "scale";
-const KIND_LABEL={scale:"Scale (Likert)", options:"Multiple choice", open:"Open question", traffic:"Traffic light", dilemma:"Dilemma (two options + confidence)", ranker:"Ranker (put the items in order)", voter:"Voter (spread a number of votes)", weights:"Weights (divide 100% over the options)"};
-const KIND_NAME={scale:"scale", options:"multiple choice", open:"open", traffic:"traffic light", dilemma:"dilemma", ranker:"ranker", voter:"voter", weights:"weights"};
+const isOpt = qu => !!qu && (qu.kind==="options"||qu.kind==="consent"||qu.kind==="dilemma") && Array.isArray(qu.options) && qu.options.length>=2;
+const isChoice = qu => !!qu && qu.kind==="options";
+const kindOf = qu => isTraffic(qu) ? "consent" : isDilemma(qu) ? "dilemma" : isOpen(qu) ? "open" : isRanker(qu) ? "ranker" : isVoter(qu) ? "voter" : isWeights(qu) ? "weights" : (qu && qu.kind==="options") ? "options" : "scale";
+const KIND_LABEL={scale:"Scale (Likert)", options:"Multiple choice", open:"Open question", consent:"Consent (traffic light: consent, concern, objection)", dilemma:"Dilemma (two options + confidence)", ranker:"Ranker (put the items in order)", voter:"Voter (spread a number of votes)", weights:"Weights (divide 100% over the options)"};
+const KIND_NAME={scale:"scale", options:"multiple choice", open:"open", consent:"consent", dilemma:"dilemma", ranker:"ranker", voter:"voter", weights:"weights"};
+/* ---- comments on a multiple choice answer ----
+   qu.comment = {ask:"all"|"some", options:[option numbers, for "some"], required, prompt}; no comment field = no comments.
+   The comment is kept in texts/{questionId}, as the follow-up of a consent question is. A required comment works as it does
+   there: the answer counts once the comment is submitted. */
+const COMMENT_PROMPT="Why did you choose this?";
+function normComment(c, n){ if(!c || typeof c!=="object" || c.on===false) return null; const max=clamp(Math.round(num(n,11)),1,11);
+  let o=c.options; if(o && !Array.isArray(o)) o=Object.values(o);
+  o=[...new Set((o||[]).map(x=>+x).filter(x=>Number.isInteger(x) && x>=1 && x<=max))].sort((a,b)=>a-b);
+  const ask=c.ask==="some"?"some":"all";
+  return {ask, options:ask==="some"?o:[], required:c.required===true||c.required==="true"||c.required==="yes", prompt:String(c.prompt==null?"":c.prompt).trim().slice(0,200)}; }
+/* what a participant who chose answer a is asked to do: "required", "optional" or "" (no comment box) */
+function commentAsk(qu, a){ if(!Number.isInteger(a)) return "";
+  if(isTraffic(qu)) return (a===2||a===3) ? "required" : "";
+  const c=isChoice(qu) ? qu.comment : null; if(!c || a<1 || a>((qu.options||[]).length)) return "";
+  if(c.ask==="some" && !(c.options||[]).includes(a)) return "";
+  return c.required ? "required" : "optional"; }
+const hasComments = qu => isTraffic(qu) || (isChoice(qu) && !!qu.comment);
+/* the question above the comment box */
+function commentPrompt(cfg, qu, a){ return isTraffic(qu) ? followUp(cfg,a) : (tx(qu && qu.comment && qu.comment.prompt) || COMMENT_PROMPT); }
+/* a question in the shape from before consent questions: kind "traffic", with the consent tick or without it. With the
+   tick it is a consent question. Without it (consent false, or no tick in a set that is not a consent set) it was a plain
+   traffic light: it becomes a multiple choice with the same three options and a required comment on the second and third,
+   so its answers and comments stay as they are. cat: the category of the set, when known */
+function migrateQuestion(qu, cat){ if(!qu || typeof qu!=="object" || qu.kind!=="traffic") return qu;
+  const out={...qu}; const plain = qu.consent===false || (qu.consent!==true && cat!=null && cat!=="consent"); delete out.consent;
+  if(!plain) return {...out, kind:"consent"};
+  delete out.rev; delete out.history; const o=normOptions(qu.options), opts=o.length===3?o:TL_LABELS.slice();
+  return {...out, kind:"options", options:opts, min:1, max:3, lo:"", hi:"", comment:{ask:"some", options:[2,3], required:true, prompt:""}}; }
 const OPEN_MAX=500;
 const DEFAULT_CONF={text:"How confident are you in your choice?", min:1, max:5, lo:"Not at all", hi:"Very"};
 function normConf(c){ if(!c || typeof c!=="object") return {...DEFAULT_CONF};
@@ -42,7 +70,7 @@ function normConf(c){ if(!c || typeof c!=="object") return {...DEFAULT_CONF};
   return {text:String(c.text||"").trim()||DEFAULT_CONF.text, min, max, lo:c.lo==null?DEFAULT_CONF.lo:String(c.lo), hi:c.hi==null?DEFAULT_CONF.hi:String(c.hi)}; }
 const optLabel = (qu,v) => isOpt(qu) ? tx(qu.options[v-1] ?? String(v)) : String(v);
 function q(text,min,max,lo,hi,options,traffic){ const id=newQid(); const o=normOptions(options);
-  if(traffic) return {id, text, kind:"traffic", options:(o.length===3?o:TL_LABELS.slice()), min:1, max:3, lo:"", hi:""};
+  if(traffic) return {id, text, kind:"consent", options:(o.length===3?o:TL_LABELS.slice()), min:1, max:3, lo:"", hi:""};
   if(o.length>=2) return {id, text, kind:"options", options:o, min:1, max:o.length, lo:"", hi:""};
   return {id, text, min, max, lo, hi}; }
 function qOpen(text,maxLen){ return {id:newQid(), text, kind:"open", maxLen:clamp(Math.round(num(maxLen,OPEN_MAX)),20,2000), min:1, max:1, lo:"", hi:""}; }
@@ -53,22 +81,25 @@ function qVoter(text,options,votes,multi){ return {id:newQid(), text, kind:"vote
 function qWeights(text,options){ return {id:newQid(), text, kind:"weights", options:normOptions(options), min:1, max:1, lo:"", hi:""}; }
 function qDilemma(text,options,conf){ const o=normOptions(options); return {id:newQid(), text, kind:"dilemma", options:o, conf:normConf(conf), min:1, max:Math.max(1,o.length), lo:"", hi:""}; }
 /* an empty question of a kind, for "+ Add question" in the editor */
-function qNew(kind){ return kind==="traffic" ? q("",1,3,"","",null,true) : kind==="open" ? qOpen("") : kind==="dilemma" ? qDilemma("",[]) : kind==="ranker" ? qRanker("",[]) : kind==="voter" ? qVoter("",[]) : kind==="weights" ? qWeights("",[])
+function qNew(kind){ return kind==="consent" ? q("",1,3,"","",null,true) : kind==="open" ? qOpen("") : kind==="dilemma" ? qDilemma("",[]) : kind==="ranker" ? qRanker("",[]) : kind==="voter" ? qVoter("",[]) : kind==="weights" ? qWeights("",[])
   : kind==="options" ? {id:newQid(), text:"", kind:"options", options:[], min:1, max:1, lo:"", hi:""} : q("",1,5,"Strongly disagree","Strongly agree"); }
-/* a question from a file (questions JSON, results JSON); gets a new id */
-function qFromObj(x){ x=(x && typeof x==="object")?x:{}; const text=String(x.text||""), traffic=x.kind==="traffic"||x.traffic===true;
-  if(traffic){ const out=q(text,1,3,"","",x.options,true); if(typeof x.consent==="boolean") out.consent=x.consent; return out; }
+/* a question from a file (questions JSON, results JSON); gets a new id. A "traffic" question from an older file is a consent
+   question, unless it says consent: false or (with cat, the category of the set it is for) it was a plain traffic light */
+function qFromObj(x, cat){ x=(x && typeof x==="object")?x:{}; const text=String(x.text||"");
+  if(x.kind==="consent") return q(text,1,3,"","",x.options,true);
+  if(x.kind==="traffic"||x.traffic===true) return migrateQuestion({...q(text,1,3,"","",x.options,true), kind:"traffic", ...(typeof x.consent==="boolean"?{consent:x.consent}:{})}, cat);
   if(x.kind==="open") return qOpen(text,x.maxLen);
   if(x.kind==="dilemma"){ const o=normOptions(x.options); return qDilemma(text, o.length>=2?o:["Option A","Option B"], x.conf); }
   if(x.kind==="ranker") return qRanker(text, x.options);
   if(x.kind==="voter") return qVoter(text, x.options, x.votes, x.multi);
   if(x.kind==="weights") return qWeights(text, x.options);
   const min=clamp(Math.round(num(x.min,1)),0,10), max=clamp(Math.round(num(x.max,5)),min+1,11);
-  return q(text,min,max,x.lo||"",x.hi||"",x.options,traffic); }
+  const out=q(text,min,max,x.lo||"",x.hi||"",x.options); if(isChoice(out)){ const c=normComment(x.comment, out.options.length); if(c) out.comment=c; }
+  return out; }
 /* the editor's draft of a question, shaped for the chosen kind; keeps what carries over */
 function shapeQuestion(qu, kind){ const base={id:qu.id||newQid(), text:String(qu.text||"").trim()||"Untitled question"}, o=normOptions(qu.options);
-  if(kind==="traffic") return {...base, kind, options:(o.length===3?o:TL_LABELS.slice()), min:1, max:3, lo:"", hi:"", ...(typeof qu.consent==="boolean"?{consent:qu.consent}:{}), ...(qu.rev>1?{rev:qu.rev, history:qu.history||[]}:{})}; // an edited proposal keeps its versions
-  if(kind==="options") return {...base, kind, options:o, min:1, max:Math.max(1,o.length), lo:"", hi:""};
+  if(kind==="consent") return {...base, kind, options:(o.length===3?o:TL_LABELS.slice()), min:1, max:3, lo:"", hi:"", ...(qu.rev>1?{rev:qu.rev, history:qu.history||[]}:{})}; // an edited proposal keeps its versions
+  if(kind==="options"){ const c=normComment(qu.comment, o.length); return {...base, kind, options:o, min:1, max:Math.max(1,o.length), lo:"", hi:"", ...(c?{comment:c}:{})}; }
   if(kind==="open") return {...base, kind, maxLen:clamp(Math.round(num(qu.maxLen,OPEN_MAX)),20,2000), min:1, max:1, lo:"", hi:""};
   if(kind==="dilemma") return {...base, kind, options:o, conf:normConf(qu.conf), min:1, max:Math.max(1,o.length), lo:"", hi:""};
   if(kind==="ranker"||kind==="weights") return {...base, kind, options:o, min:1, max:1, lo:"", hi:""};
@@ -79,6 +110,7 @@ function shapeQuestion(qu, kind){ const base={id:qu.id||newQid(), text:String(qu
 function questionProblems(questions){ const out=[]; (questions||[]).forEach((qu,i)=>{ const k=kindOf(qu);
   const n=normOptions(qu.options).length;
   if(k==="options" && n<2) out.push(`Question ${i+1}: add at least two options.`);
+  if(k==="options" && n>=2 && qu.comment && qu.comment.ask==="some" && !(qu.comment.options||[]).some(x=>x<=n)) out.push(`Question ${i+1}: tick at least one answer that asks for a comment, or ask for a comment after every answer.`);
   if(k==="dilemma" && n!==2) out.push(`Question ${i+1}: a dilemma has exactly two options${n>2?` (this one has ${n})`:""}.`);
   if((k==="ranker"||k==="voter"||k==="weights") && n<2) out.push(`Question ${i+1}: add at least two ${k==="ranker"?"items to rank":k==="voter"?"items to vote on":"options to divide 100% over"}.`);
   if(k==="voter" && n>=2 && !qu.multi && (qu.votes||VOTES_DEFAULT)>=n) out.push(`Question ${i+1}: with one vote per item, give fewer votes than there are items (at most ${n-1}), or allow more votes on one item.`); }); return out; } // a choice between more than two is multiple choice
@@ -87,7 +119,7 @@ function questionProblems(questions){ const out=[]; (questions||[]).forEach((qu,
 const BASE_KINDS=["scale","options","open"];
 /* Generic offers every question type there is, also types added later: its list is read from KIND_LABEL */
 const ALL_KINDS=Object.keys(KIND_LABEL);
-const CATEGORY_RULES={ generic:{kinds:ALL_KINDS, add:"scale"}, consent:{kinds:[...BASE_KINDS,"traffic"], add:"traffic"}, dilemma:{kinds:[...BASE_KINDS,"dilemma"], add:"dilemma"},
+const CATEGORY_RULES={ generic:{kinds:ALL_KINDS, add:"scale"}, consent:{kinds:[...BASE_KINDS,"consent"], add:"consent"}, dilemma:{kinds:[...BASE_KINDS,"dilemma"], add:"dilemma"},
   ranker:{kinds:[...BASE_KINDS,"ranker"], add:"ranker"}, voter:{kinds:[...BASE_KINDS,"voter"], add:"voter"}, weights:{kinds:[...BASE_KINDS,"weights"], add:"weights"} };
 const catRules = cat => CATEGORY_RULES[cat] || CATEGORY_RULES.generic;
 const catName = cat => { const c=CATEGORY_RULES[cat]?cat:"generic"; return c.charAt(0).toUpperCase()+c.slice(1); };
@@ -105,7 +137,9 @@ function exportQ(qu){ if(isOpen(qu)) return {text:qu.text, kind:"open", maxLen:q
   if(isRanker(qu)) return {text:qu.text, kind:"ranker", options:[...(qu.options||[])]};
   if(isWeights(qu)) return {text:qu.text, kind:"weights", options:[...(qu.options||[])]};
   if(isVoter(qu)) return {text:qu.text, kind:"voter", options:[...(qu.options||[])], votes:qu.votes||VOTES_DEFAULT, multi:!!qu.multi};
-  if(isTraffic(qu)) return {text:qu.text, kind:"traffic", options:[...qu.options], consent:qu.consent===true}; return isOpt(qu) ? {text:qu.text, options:[...qu.options]} : {text:qu.text,min:qu.min,max:qu.max,lo:qu.lo,hi:qu.hi}; }
+  if(isTraffic(qu)) return {text:qu.text, kind:"consent", options:[...qu.options]};
+  if(isOpt(qu)){ const c=normComment(qu.comment, qu.options.length); return {text:qu.text, options:[...qu.options], ...(c?{comment:c}:{})}; }
+  return {text:qu.text,min:qu.min,max:qu.max,lo:qu.lo,hi:qu.hi}; }
 const followUp = (cfg,v) => v===2 ? ((cfg&&cfg.tlYellow)||TL_Q_YELLOW) : v===3 ? ((cfg&&cfg.tlRed)||TL_Q_RED) : "";
 
 const DEFAULT_SESSION = { phase:"lobby", current:0, revealed:[], round:1, showLive:false, resetAt:0 };
@@ -116,7 +150,7 @@ function emptyConfig(){ return { mode:"batch", tlYellow:"", tlRed:"", questions:
 function tidyQuestion(qu){ if(!qu || typeof qu!=="object") return qu;
   if(qu.id!=null) qu.id=String(qu.id);
   if(qu.min!=null || qu.max!=null){ qu.min=clamp(Math.round(num(qu.min,1)),0,10); qu.max=clamp(Math.round(num(qu.max,5)),qu.min,11); }
-  if(qu.consent!=null) qu.consent=qu.consent===true;
+  if(qu.comment!=null){ const c=qu.kind==="options" ? normComment(qu.comment, Array.isArray(qu.options)?qu.options.length:Object.keys(qu.options||{}).length) : null; if(c) qu.comment=c; else delete qu.comment; }
   if(qu.maxLen!=null) qu.maxLen=clamp(Math.round(num(qu.maxLen,OPEN_MAX)),20,2000);
   if(qu.kind==="voter"){ qu.votes=clamp(Math.round(num(qu.votes,VOTES_DEFAULT)),1,VOTES_MAX); qu.multi=qu.multi===true; }
   if(qu.rev!=null) qu.rev=Math.max(1,Math.round(num(qu.rev,1)));
@@ -126,12 +160,11 @@ function tidyQuestion(qu){ if(!qu || typeof qu!=="object") return qu;
       return {...h, rev:Math.max(1,n(h.rev)), text:String(h.text==null?"":h.text), counts:{g:n(c.g), y:n(c.y), r:n(c.r)},
         comments:cs.filter(x=>x && typeof x==="object").map(x=>({...x, v:n(x.v), text:String(x.text==null?"":x.text), ...(x.name!=null?{name:String(x.name)}:{})}))}; }); }
   return qu; }
-/* cat: the category of the set, when known; it decides whether an old traffic light without a consent tick gets one */
+/* cat: the category of the set, when known; it decides what an old traffic light without a consent tick becomes (migrateQuestion) */
 function normConfig(v, cat){ if(!v || typeof v!=="object") return emptyConfig();
   let qs=v.questions; if(qs && !Array.isArray(qs)) qs=Object.values(qs); if(!Array.isArray(qs)) qs=[];
-  qs=qs.filter(Boolean); qs.forEach(qu=>{ if(qu.options && !Array.isArray(qu.options)) qu.options=Object.values(qu.options);
-    tidyQuestion(qu); });
-  if(cat) qs=consentDefault(qs, cat);
+  qs=qs.filter(Boolean).map(qu=>{ if(qu && qu.options && !Array.isArray(qu.options)) qu.options=Object.values(qu.options);
+    return tidyQuestion(migrateQuestion(qu, cat)); });
   return {...v, mode:v.mode==="live"?"live":"batch", tlYellow:v.tlYellow||"", tlRed:v.tlRed||"", questions:qs}; }
 function normSession(v){ if(v && v.revealed && !Array.isArray(v.revealed)) v.revealed=Object.values(v.revealed); if(v && !v.revealed) v.revealed=[]; return v; }
 
@@ -162,9 +195,13 @@ function trafficCounts(votes, qu, rev){ const c={g:0,y:0,r:0}, q2={...qu, rev};
   Object.values(votes||{}).forEach(v=>{ const a=validAns(v,q2); if(a===1) c.g++; else if(a===2) c.y++; else if(a===3) c.r++; }); return c; }
 /* the light of a proposal: any red = red, else any yellow = yellow, all green = green, no votes = none */
 function trafficStatus(counts){ const c=counts||{}; return (c.r>0) ? "red" : (c.y>0) ? "yellow" : (c.g>0) ? "green" : "none"; }
-/* yellow and red comments on the current version, oldest first; with the respondent's name in a named set */
-function trafficComments(votes, qu, named, now){ return Object.values(votes||{}).filter(v=>{ const a=validAns(v,qu); return a===2||a===3; }).sort((a,b)=>(a.t||0)-(b.t||0))
-  .map(v=>{ const c={v:v.answers[qu.id], text:String(v.texts[qu.id]).trim()}; if(isNamed(named)) c.name=String(v.name||"unnamed"); if(Number.isFinite(now) && isWriting(v,qu.id,now)) c.writing=true; return c; }); }
+/* the comment that goes with a counted answer: the yellow or red follow-up of a consent question (current version), or the
+   comment on a multiple choice answer that asks for one; "" when there is none */
+function commentOf(v, qu){ const a=validAns(v,qu); if(a==null || !commentAsk(qu,a)) return ""; return String((v.texts&&v.texts[qu.id])||"").trim(); }
+/* the comments, oldest first; with the respondent's name in a named set. Consent: the yellow and red comments on the current version */
+function trafficComments(votes, qu, named, now){ return Object.values(votes||{}).filter(v=>commentOf(v,qu)).sort((a,b)=>(a.t||0)-(b.t||0))
+  .map(v=>{ const c={v:v.answers[qu.id], text:commentOf(v,qu)}; if(isNamed(named)) c.name=String(v.name||"unnamed"); if(Number.isFinite(now) && isWriting(v,qu.id,now)) c.writing=true; return c; }); }
+const answerComments = trafficComments;
 /* ---- "still writing" ----
    While a participant types a comment the page holds the text back and sends typing/{qid} = the time of typing instead,
    refreshed every few seconds. The presenter shows a placeholder until the text arrives, so no half sentences on screen.
@@ -172,9 +209,11 @@ function trafficComments(votes, qu, named, now){ return Object.values(votes||{})
 const TYPING_MS=20000; // well over FU_PING in app.js, so a pause to think does not drop the flag
 function isWriting(v, qid, now){ const t=v&&v.typing?v.typing[qid]:undefined; return Number.isFinite(t) && now-t<TYPING_MS; }
 function withoutTyping(doc, qid){ if(!doc || !doc.typing) return doc; const ty={...doc.typing}; delete ty[qid]; const out={...doc}; if(Object.keys(ty).length) out.typing=ty; else delete out.typing; return out; }
-/* how many chose yellow or red on this version and have no finished comment: nothing sent yet, or typing again */
-function trafficWriting(votes, qu, now){ return Object.values(votes||{}).filter(v=>{ const a=v&&v.answers?v.answers[qu.id]:undefined;
-  if((a!==2 && a!==3) || !answerIsCurrent(v,qu.id,qu.rev)) return false; return !String(v.texts?.[qu.id]||"").trim() || isWriting(v,qu.id,now); }).length; }
+/* how many have an answer that asks for a comment and have no finished one: a required comment not sent yet, or typing.
+   Consent: yellow or red on this version */
+function trafficWriting(votes, qu, now){ return Object.values(votes||{}).filter(v=>{ const a=v&&v.answers?v.answers[qu.id]:undefined, ask=commentAsk(qu,a);
+  if(!ask || (isTraffic(qu) && !answerIsCurrent(v,qu.id,qu.rev))) return false; return (ask==="required" && !String(v.texts?.[qu.id]||"").trim()) || isWriting(v,qu.id,now); }).length; }
+const commentWriting = trafficWriting;
 /* milliseconds until the first typing flag runs out (0 = nobody is typing): the presenter screen redraws then */
 function typingExpiry(votes, now){ let m=0; Object.values(votes||{}).forEach(v=>Object.values((v&&v.typing)||{}).forEach(t=>{ if(Number.isFinite(t) && now-t<TYPING_MS){ const left=Math.max(1,t+TYPING_MS-now); m=m?Math.min(m,left):left; } })); return m; }
 /* presenter rewrote a proposal: the old text, votes and comments go to its history, the new text is the next version */
@@ -201,7 +240,7 @@ const mdText = x => String(x==null?"":x).replace(/</g,"\\<");
 function mdLine(x){ return mdText(x).replace(/\s*\r?\n\s*/g," ").trim(); }
 function mdCell(x,max){ let t=mdLine(x); if(max && t.length>max) t=t.slice(0,max).trimEnd()+"…"; return t.replace(/\|/g,"\\|"); }
 function mdQuote(x){ return mdText(x).split(/\r?\n/).map(l=>("> "+l).trimEnd()).join("\n"); }
-function consentMarkdown(p){ const T=(p.questions||[]).filter(q=>q.kind==="traffic" && q.consent!==false).map(q=>({...q, consent:true})), tot=consentTotals(T), d=new Date(p.exportedAt), z=n=>String(n).padStart(2,"0");
+function consentMarkdown(p){ const T=(p.questions||[]).filter(q=>q.kind==="consent" || (q.kind==="traffic" && q.consent!==false)).map(q=>({...q, consent:true})), tot=consentTotals(T), d=new Date(p.exportedAt), z=n=>String(n).padStart(2,"0");
   const bullet=c=>`- ${c.name?`(${mdLine(c.name)}) `:""}${mdLine(c.text)}`, L=q=>q.lights||{g:0,y:0,r:0};
   const out=[`# ${mdLine(p.title)}`,"",`- Date: ${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`,`- Question set: ${mdLine(p.set&&p.set.name)}`,`- Respondents: ${p.respondents}`,
     `- Result: ${tot.green} green · ${tot.yellow} yellow · ${tot.red} red${tot.none?` · ${tot.none} without votes`:""}`,"","## Overview","",
@@ -279,7 +318,7 @@ function validAns(v,qu){
   if(!Number.isInteger(a) || a<qu.min || a>qu.max) return null; // outside the scale or the list of options: a forged or stale vote
   if(isTraffic(qu) && !answerIsCurrent(v,qu.id,qu.rev)) return null; // given on an earlier version of the proposal (backlog C1)
   if(isDilemma(qu)){ const c=v.conf?v.conf[qu.id]:undefined, cf=qu.conf||DEFAULT_CONF; if(!Number.isFinite(c) || c<cf.min || c>cf.max) return null; } // choice and confidence, or nothing
-  if(isTraffic(qu) && a!==1 && !String(v.texts?.[qu.id]||"").trim()) return null; return a; } // yellow/red only count once the follow-up is filled in
+  if(commentAsk(qu,a)==="required" && !String(v.texts?.[qu.id]||"").trim()) return null; return a; } // consent yellow/red and a required comment only count once the comment is in
 function roundVotes(votes, round, now, skipPid, named){ const out={};
   for(const [pid,v] of Object.entries(votes||{})){ if(!v || v.round!==round) continue;
     if(!hasAnswers(v)){ if(pid===skipPid) continue; if(!v.t || now-v.t>PRESENCE_MS) continue; if(isNamed(named) && !v.name) continue; } // in a named set you have joined once you have a name
@@ -298,7 +337,7 @@ function hashStr(s){ let h=2166136261; s=String(s); for(let i=0;i<s.length;i++){
 function shownVotes(cfg, ses, votes, named){ const out={}, round=(ses&&ses.round)||1, ids=new Set(visibleQids(cfg,ses));
   for(const qu of ((cfg&&cfg.questions)||[])){ if(!ids.has(qu.id)) continue; const rows=[];
     for(const [pid,v] of Object.entries(votes||{})){ if(!v || v.round!==round) continue; const a=validAns(v,qu); if(a==null) continue;
-      const d={round, answers:{[qu.id]:a}}; const t=v.texts && v.texts[qu.id];
+      const d={round, answers:{[qu.id]:a}}; const t=isOpt(qu) ? commentOf(v,qu) : (v.texts && v.texts[qu.id]); // a comment only goes along with the answer it was asked for
       if(typeof t==="string" && t.trim()) d.texts={[qu.id]:t};
       if(isDilemma(qu)) d.conf={[qu.id]:v.conf[qu.id]};
       if(isTraffic(qu) && (qu.rev||1)>1) d.revs={[qu.id]:qu.rev};
@@ -404,18 +443,21 @@ function parseCSV(text){
 }
 function csvToQuestions(text){
   const rows=parseCSV(text); if(!rows.length) return [];
-  const names=["text","type","options","min","max","lo","hi","votes","multi","consent"], h=rows[0].map(x=>String(x).trim().toLowerCase());
+  const names=["text","type","options","min","max","lo","hi","votes","multi","consent","comment","required"], h=rows[0].map(x=>String(x).trim().toLowerCase());
   const hasHead=h.includes("text")||h.includes("statement")||h.includes("question");
   const col={}; if(hasHead) h.forEach((n,i)=>{ const k=(n==="statement"||n==="question")?"text":n; if(names.includes(k)&&!(k in col)) col[k]=i; }); else col.text=0;
   const body=hasHead?rows.slice(1):rows, get=(r,k)=>col[k]==null?"":String(r[col[k]]??"").trim();
   return body.map(r=>{ const text=get(r,"text"); if(!text) return null; const type=get(r,"type").toLowerCase(), opts=get(r,"options").split("|");
-    if(type==="traffic"){ const t=q(text,1,3,"","",null,true), c=get(r,"consent"); if(c) t.consent=/^(yes|true|1|y)$/i.test(c); return t; }
+    if(type==="consent") return q(text,1,3,"","",null,true);
+    if(type==="traffic"){ const c=get(r,"consent"); return qFromObj({text, kind:"traffic", ...(c?{consent:/^(yes|true|1|y)$/i.test(c)}:{})}); }
     if(type==="open") return qOpen(text);
     if(type==="dilemma") return qFromObj({text, kind:"dilemma", options:opts});
     if(type==="ranker") return qRanker(text, opts);
     if(type==="weights") return qWeights(text, opts);
     if(type==="voter") return qVoter(text, opts, get(r,"votes"), /^(yes|true|1|y)$/i.test(get(r,"multi")));
-    if(type==="options"||(type===""&&get(r,"options"))) return q(text,1,5,"","",opts);
+    if(type==="options"||(type===""&&get(r,"options"))){ const out=q(text,1,5,"","",opts), cm=get(r,"comment").toLowerCase(); // comment: all, or the option numbers (2|3)
+      if(isChoice(out) && cm && !/^(no|false|0|n)$/.test(cm)){ const nums=cm.split(/[|,; ]+/).map(Number).filter(Number.isInteger), c=normComment({ask:/^(all|yes|true|y)$/.test(cm)?"all":"some", options:nums, required:/^(yes|true|1|y)$/i.test(get(r,"required"))}, out.options.length); if(c) out.comment=c; }
+      return out; }
     return q(text,clamp(Math.round(num(get(r,"min"),1)),0,10),clamp(Math.round(num(get(r,"max"),5)),2,11),get(r,"lo")||"Strongly disagree",get(r,"hi")||"Strongly agree"); }).filter(Boolean);
 }
 
@@ -612,21 +654,22 @@ function ownerlessIds(sets){ return Object.keys(sets||{}).filter(id=>{ const m=n
 function questionsExport(meta, cfg){ const m=normMeta(meta)||normMeta({}), c=normConfig(cfg, m.category);
   return { set:{name:m.name, header:m.header, accent:m.accent, category:m.category, named:m.named},
     followUps:{yellow:followUp(c,2), red:followUp(c,3)}, questions:c.questions.map(exportQ) }; }
-function parseQuestionsFile(obj){ let arr=obj, set=null, tlYellow="", tlRed="";
+/* cat: the category of the set the file is for, when known (see qFromObj); raw: the file, to read again once the category is chosen */
+function parseQuestionsFile(obj, cat){ let arr=obj, set=null, tlYellow="", tlRed="";
   if(obj && !Array.isArray(obj) && Array.isArray(obj.questions)){ const f=obj.followUps||{};
     if(typeof f.yellow==="string") tlYellow=f.yellow.trim(); if(typeof f.red==="string") tlRed=f.red.trim();
     if(obj.set && typeof obj.set==="object") set=obj.set; else if(obj.title) set={header:String(obj.title)};
     if(obj.mode==="live"||obj.mode==="batch") set={...(set||{}), mode:obj.mode};
     arr=obj.questions; }
   if(!Array.isArray(arr)) throw new Error("No questions found");
-  const questions=arr.filter(x=>x && typeof x==="object").map(qFromObj);
-  return { set, tlYellow, tlRed, questions }; }
+  const questions=arr.filter(x=>x && typeof x==="object").map(x=>qFromObj(x, cat));
+  return { set, tlYellow, tlRed, questions, raw:obj }; }
 
 /* a question from a saved results file, for review mode: same shape as qFromObj but it keeps its id */
-function reviveQuestion(x, i){ const qu=qFromObj(x), out={...qu, id:String((x&&x.id)||("q"+i)), text:String((x&&x.text)||("Question "+(i+1)))};
-  if(x && x.kind==="traffic" && x.rev>1){ out.rev=x.rev; out.history=Array.isArray(x.history)?x.history:[]; } return tidyQuestion(out); }
+function reviveQuestion(x, i, cat){ const qu=qFromObj(x, cat), out={...qu, id:String((x&&x.id)||("q"+i)), text:String((x&&x.text)||("Question "+(i+1)))};
+  if(isTraffic(qu) && x.rev>1){ out.rev=x.rev; out.history=Array.isArray(x.history)?x.history:[]; } return tidyQuestion(out); }
 /* the lights stored in a saved results file, back as session.outcome */
-function reviveOutcome(p){ const o={}; ((p&&p.questions)||[]).forEach(q=>{ if(q && q.kind==="traffic" && q.consent!==false && q.status) o[q.id]={status:q.status, rev:q.rev||1, counts:{g:num((q.lights||{}).g,0), y:num((q.lights||{}).y,0), r:num((q.lights||{}).r,0)}, t:Date.parse(p.exportedAt||"")||0}; }); return o; }
+function reviveOutcome(p){ const o={}; ((p&&p.questions)||[]).forEach(q=>{ if(q && (q.kind==="consent" || (q.kind==="traffic" && q.consent!==false)) && q.status) o[q.id]={status:q.status, rev:q.rev||1, counts:{g:num((q.lights||{}).g,0), y:num((q.lights||{}).y,0), r:num((q.lights||{}).r,0)}, t:Date.parse(p.exportedAt||"")||0}; }); return o; }
 
 /* ---- responses export ---- */
 function resultsPayload(o){ const meta=normMeta(o.meta)||null, ses=o.ses||{}, round=ses.round||1;
@@ -648,9 +691,9 @@ function resultsPayload(o){ const meta=normMeta(o.meta)||null, ses=o.ses||{}, ro
             return { votes:qu.votes||VOTES_DEFAULT, multi:!!qu.multi, totalVotes:vs.total, voting:vs.items.map(it=>({option:it.label, votes:it.votes, people:it.people, place:it.place})) }; })()
         : isWeights(qu) ? (()=>{ const ws=weightStats(ids.map(k=>rv[k]),qu), r1=x=>x==null?null:+x.toFixed(1);
             return { weights:ws.items.map(it=>({option:it.label, mean:r1(it.mean), min:it.min, max:it.max, place:it.place})) }; })()
-        : isTraffic(qu) && !isConsent(qu) ? { consent:false, lights:trafficCounts(rv,qu,qu.rev||1), comments:trafficComments(ids.map(k=>rv[k]),qu,named) }
         : isTraffic(qu) ? (()=>{ const oc=questionOutcome(qu,ses,rv); // the light as fixed by the presenter, the comments on the final version, and the earlier versions
-            return { consent:true, rev:qu.rev||1, status:oc.status, lights:oc.counts, comments:trafficComments(ids.map(k=>rv[k]),qu,named), history:qu.history||[] }; })() : {};
+            return { rev:qu.rev||1, status:oc.status, lights:oc.counts, comments:trafficComments(ids.map(k=>rv[k]),qu,named), history:qu.history||[] }; })()
+        : (isChoice(qu) && qu.comment) ? { comment:normComment(qu.comment, qu.options.length), comments:trafficComments(ids.map(k=>rv[k]),qu,named).map(c=>({...c, option:optLabel(qu,c.v)})) } : {};
       return { n:i+1, id:qu.id, text:qu.text, kind:kindOf(qu), ...extra,
         options:(isOpt(qu)||listQ)?[...qu.options]:null, min:qu.min, max:qu.max, lo:qu.lo||"", hi:qu.hi||"",
         answers:st.n||0, counts:(isOpen(qu)||listQ)?{}:(st.counts||{}), mostChosen:(st.n&&!isOpen(qu))?(listQ?(isRanker(qu)?rankStats(ids.map(k=>rv[k]),qu):isWeights(qu)?weightStats(ids.map(k=>rv[k]),qu):voteStats(ids.map(k=>rv[k]),qu)).items[0].label:optLabel(qu,st.mode)):null,
@@ -659,7 +702,7 @@ function resultsPayload(o){ const meta=normMeta(o.meta)||null, ses=o.ses||{}, ro
       answers:Object.fromEntries(cfg.questions.map(qu=>[qu.id, (Number.isFinite(rv[k].answers?.[qu.id]) && !(isTraffic(qu)&&!answerIsCurrent(rv[k],qu.id,qu.rev)))?rv[k].answers[qu.id]:null])),
       actions:Object.fromEntries(cfg.questions.filter(qu=>isConsent(qu) && (o.actions||{})[actionKey(qu.id,k,qu.rev)] && validAns(rv[k],qu)>1).map(qu=>{ const a=cleanAction(o.actions[actionKey(qu.id,k,qu.rev)]); return [qu.id,{action:a.action, owner:a.owner, due:a.due, none:a.none}]; })),
       confidence:Object.fromEntries(cfg.questions.filter(qu=>isDilemma(qu)&&Number.isFinite(rv[k].conf?.[qu.id])).map(qu=>[qu.id,rv[k].conf[qu.id]])),
-      texts:Object.fromEntries(cfg.questions.filter(qu=>((isTraffic(qu)&&answerIsCurrent(rv[k],qu.id,qu.rev)&&[2,3].includes(rv[k].answers[qu.id]))||isOpen(qu)||((isRanker(qu)||isVoter(qu)||isWeights(qu))&&validAns(rv[k],qu)!=null))&&String(rv[k].texts?.[qu.id]||"").trim()).map(qu=>[qu.id,String(rv[k].texts[qu.id]).trim()])) })),
+      texts:Object.fromEntries(cfg.questions.filter(qu=>((isOpt(qu)&&commentOf(rv[k],qu))||isOpen(qu)||((isRanker(qu)||isVoter(qu)||isWeights(qu))&&validAns(rv[k],qu)!=null))&&String(rv[k].texts?.[qu.id]||"").trim()).map(qu=>[qu.id,String(rv[k].texts[qu.id]).trim()])) })),
     followUps:{yellow:followUp(cfg,2), red:followUp(cfg,3)} };
 }
 /* a cell that starts with = + - or @ would be run as a formula by a spreadsheet: an apostrophe in front makes it text */
@@ -729,7 +772,7 @@ function iconSVG(accent){ const v=themeVars(accent,false);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${v.accent}"/>${ICON_MARK.replace(/currentColor/g,v["accent-ink"])}</svg>`; }
 
 const api={ clamp, num, fmt, tx, slug, stamp,
-  TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, normOptions, newQid, isTraffic, isConsent, consentDefault, isOpen, isDilemma, isRanker, isVoter, isWeights, isOpt,
+  TL_LABELS, TL_COLORS, TL_Q_YELLOW, TL_Q_RED, normOptions, newQid, isTraffic, isConsent, migrateQuestion, isChoice, COMMENT_PROMPT, normComment, commentAsk, hasComments, commentPrompt, commentOf, answerComments, commentWriting, isOpen, isDilemma, isRanker, isVoter, isWeights, isOpt,
   VOTES_DEFAULT, VOTES_MAX, qRanker, qVoter, rankingOf, ballotOf, encodeRanking, encodeBallot, agreementOf, rankStats, voteStats, rankingWords, ballotWords, qWeights, weightsOf, encodeWeights, weightsStart, rebalanceWeights, weightStats, weightsWords, kindOf, KIND_LABEL, KIND_NAME, OPEN_MAX, DEFAULT_CONF, normConf,
   optLabel, q, qOpen, qDilemma, qNew, qFromObj, shapeQuestion, questionProblems, reviveQuestion, exportQ, followUp,
   CATEGORY_RULES, catRules, catName, kindAllowed, filterForCategory, skippedMessage, categoryBlockers, blockerMessage, dilemmaStats,

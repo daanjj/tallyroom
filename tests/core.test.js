@@ -6,7 +6,7 @@ const C = require("../js/core.js");
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0);
 const seq = (...vals) => { let i = 0; return () => vals[i++ % vals.length]; };
-const tl = (text) => ({ ...C.q(text, 1, 3, "", "", null, true), consent: true }); // a proposal in a consent set
+const tl = (text) => C.q(text, 1, 3, "", "", null, true); // a consent question (proposal)
 const vote = (round, answers, texts, t) => ({ round, answers, texts: texts || {}, t: t || NOW });
 
 /* ---------- question sets (A1, A3) ---------- */
@@ -344,7 +344,7 @@ test("presence: someone without answers counts for 2.5 minutes, the presenter's 
 });
 test("CSV import: header row, semicolons, quoted text, question types", () => {
   const qs = C.csvToQuestions('text;type;options;min;max\n"Vote; now";traffic;;;\nPick;options;A|B|C;;\nRate;;;0;10\n');
-  assert.equal(qs.length, 3); assert.equal(qs[0].text, "Vote; now"); assert.equal(qs[0].kind, "traffic");
+  assert.equal(qs.length, 3); assert.equal(qs[0].text, "Vote; now"); assert.equal(qs[0].kind, "consent"); // an old "traffic" type is a consent question
   assert.deepEqual(qs[1].options, ["A", "B", "C"]); assert.equal(qs[2].min, 0); assert.equal(qs[2].max, 10);
   assert.equal(C.csvToQuestions("Just a statement\nAnother one").length, 2);
 });
@@ -385,44 +385,44 @@ test("D1 random names: letter plus one digit, unique within the set", () => {
 
 /* ---------- categories (B1) ---------- */
 const kinds = { scale: () => C.q("S", 1, 5, "", ""), options: () => C.q("O", 1, 2, "", "", ["A", "B"]), open: () => C.qOpen("Open"),
-  traffic: () => tl("T"), dilemma: () => C.qDilemma("D", ["A", "B"]) };
+  consent: () => tl("T"), dilemma: () => C.qDilemma("D", ["A", "B"]) };
 test("B1 category table: which question types each category offers and what '+ Add question' gives", () => {
-  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open", "traffic", "dilemma", "ranker", "voter", "weights"]); // every type, also later ones
+  assert.deepEqual(C.catRules("generic").kinds, ["scale", "options", "open", "consent", "dilemma", "ranker", "voter", "weights"]); // every type, also later ones
   assert.deepEqual(C.catRules("generic").kinds, Object.keys(C.KIND_LABEL));
-  assert.deepEqual(C.catRules("consent").kinds, ["scale", "options", "open", "traffic"]);
+  assert.deepEqual(C.catRules("consent").kinds, ["scale", "options", "open", "consent"]);
   assert.deepEqual(C.catRules("dilemma").kinds, ["scale", "options", "open", "dilemma"]);
   assert.deepEqual(C.catRules("ranker").kinds, ["scale", "options", "open", "ranker"]);
   assert.deepEqual(C.catRules("voter").kinds, ["scale", "options", "open", "voter"]);
   assert.equal(C.kindOf(C.qNew(C.catRules("generic").add)), "scale");
-  assert.equal(C.kindOf(C.qNew(C.catRules("consent").add)), "traffic");
+  assert.equal(C.kindOf(C.qNew(C.catRules("consent").add)), "consent");
   assert.equal(C.kindOf(C.qNew(C.catRules("dilemma").add)), "dilemma");
   assert.deepEqual(C.catRules("unknown"), C.catRules("generic"));
   for (const k of Object.keys(kinds)) assert.equal(C.kindOf(kinds[k]()), k);
 });
 test("B1 imports: questions of a type the category lacks are skipped, with a message that says how many and why", () => {
-  const all = [kinds.scale(), kinds.traffic(), kinds.traffic(), kinds.dilemma(), kinds.open(), kinds.options()];
+  const all = [kinds.scale(), kinds.consent(), kinds.consent(), kinds.dilemma(), kinds.open(), kinds.options()];
   const g = C.filterForCategory("generic", all);
   assert.equal(g.kept.length, all.length); assert.deepEqual(g.skipped, {}); // Generic takes every type
   const r = C.filterForCategory("ranker", all);
-  assert.deepEqual(r.kept.map(C.kindOf), ["scale", "open", "options"]); assert.deepEqual(r.skipped, { traffic: 2, dilemma: 1 });
-  assert.equal(C.skippedMessage("ranker", r.skipped), "2 traffic light questions and 1 dilemma question skipped: that type is not available in a Ranker set.");
+  assert.deepEqual(r.kept.map(C.kindOf), ["scale", "open", "options"]); assert.deepEqual(r.skipped, { consent: 2, dilemma: 1 });
+  assert.equal(C.skippedMessage("ranker", r.skipped), "2 consent questions and 1 dilemma question skipped: that type is not available in a Ranker set.");
   assert.deepEqual(C.filterForCategory("consent", all).skipped, { dilemma: 1 });
-  assert.deepEqual(C.filterForCategory("dilemma", all).skipped, { traffic: 2 });
+  assert.deepEqual(C.filterForCategory("dilemma", all).skipped, { consent: 2 });
   assert.equal(C.skippedMessage("consent", {}), "");
 });
 test("B1 changing category: only when every existing question fits, otherwise it names the questions", () => {
-  const qs = [kinds.scale(), kinds.traffic(), kinds.open(), kinds.traffic()];
+  const qs = [kinds.scale(), kinds.consent(), kinds.open(), kinds.consent()];
   assert.deepEqual(C.categoryBlockers("consent", qs), []);
   assert.deepEqual(C.categoryBlockers("generic", qs), []); // any set can become Generic
-  assert.deepEqual(C.categoryBlockers("voter", qs), [{ n: 2, kind: "traffic" }, { n: 4, kind: "traffic" }]);
-  assert.equal(C.blockerMessage("voter", C.categoryBlockers("voter", qs)), "This set cannot become Voter: question 2, 4 are traffic light questions. Change or remove them first.");
-  assert.match(C.blockerMessage("dilemma", C.categoryBlockers("dilemma", [kinds.traffic()])), /question 1 is a traffic light question/);
+  assert.deepEqual(C.categoryBlockers("voter", qs), [{ n: 2, kind: "consent" }, { n: 4, kind: "consent" }]);
+  assert.equal(C.blockerMessage("voter", C.categoryBlockers("voter", qs)), "This set cannot become Voter: question 2, 4 are consent questions. Change or remove them first.");
+  assert.match(C.blockerMessage("dilemma", C.categoryBlockers("dilemma", [kinds.consent()])), /question 1 is a consent question/);
 });
 test("B1 CSV import knows the new types", () => {
   const qs = C.csvToQuestions("text,type,options\nWhy?,open,\nWhich way?,dilemma,Left|Right\nVote,traffic,\n");
-  assert.deepEqual(qs.map(C.kindOf), ["open", "dilemma", "traffic"]); assert.deepEqual(qs[1].options, ["Left", "Right"]); assert.deepEqual(qs[1].conf, C.DEFAULT_CONF);
+  assert.deepEqual(qs.map(C.kindOf), ["open", "dilemma", "consent"]); assert.deepEqual(qs[1].options, ["Left", "Right"]); assert.deepEqual(qs[1].conf, C.DEFAULT_CONF);
   assert.deepEqual(C.filterForCategory("ranker", qs).kept.map(C.kindOf), ["open"]);
-  assert.deepEqual(C.filterForCategory("generic", qs).kept.map(C.kindOf), ["open", "dilemma", "traffic"]);
+  assert.deepEqual(C.filterForCategory("generic", qs).kept.map(C.kindOf), ["open", "dilemma", "consent"]);
 });
 test("editor: changing the type reshapes a question and keeps what carries over", () => {
   const s = C.q("Text", 0, 10, "lo", "hi");
@@ -547,7 +547,7 @@ test("C1 edit: old text, counts and comments go to the history, the new text is 
 });
 test("C1 the editor and a duplicate treat versions correctly", () => {
   const v2 = C.editQuestion(tl("One"), "Two", {}, "no", NOW);
-  const kept = C.shapeQuestion(v2, "traffic"); assert.equal(kept.rev, 2); assert.equal(kept.history.length, 1);
+  const kept = C.shapeQuestion(v2, "consent"); assert.equal(kept.rev, 2); assert.equal(kept.history.length, 1);
   assert.equal(C.shapeQuestion(v2, "scale").rev, undefined);
   const copy = C.duplicateSet(C.newMeta({ name: "S" }, NOW), { questions: [v2] }, NOW).config.questions[0];
   assert.equal(copy.rev, undefined); assert.equal(copy.history, undefined); assert.equal(copy.text, "Two");
@@ -582,7 +582,7 @@ test("C3 closing overview: 8 proposals give 8 lights, 3 of them in the details, 
   const { cfg, ses, votes } = consentSession(), rows = C.consentRows(cfg, ses, votes, "random");
   assert.equal(rows.length, 9); assert.equal(rows[8].status, undefined, "other question types have no light");
   assert.deepEqual(C.consentTotals(rows), { green: 5, yellow: 2, red: 1, none: 0 });
-  assert.deepEqual(rows.filter(r => r.kind === "traffic").map(r => r.status), ["green", "green", "yellow", "green", "green", "yellow", "red", "green"]);
+  assert.deepEqual(rows.filter(r => r.kind === "consent").map(r => r.status), ["green", "green", "yellow", "green", "green", "yellow", "red", "green"]);
   const r7 = rows[6]; assert.equal(r7.text, "Proposal 7, rewritten\nwith a second line"); assert.equal(r7.edited, true); assert.equal(r7.rev, 2);
   assert.deepEqual(r7.comments, [{ v: 2, text: "Needs a date", name: "k12" }, { v: 3, text: "Still too costly", name: "p03" }]); assert.equal(r7.history.length, 1);
   const allGreen = C.consentRows({ questions: [tl("x")] }, {}, { a: tv({ id: "nope" }, 1) }, "no"); assert.equal(C.consentTotals(allGreen).none, 1);
@@ -1028,31 +1028,72 @@ test("weights: only whole percentages that add up to 100 count; stats sort by av
   assert.match(C.resultsCSV(p), /"A 70%; B 20%; C 10%"/);
 });
 
-/* ============ consent workflow per traffic light ============ */
-test("consent tick: old proposals follow the category, a tick or no tick is kept, plain lights stay out of the outcome", () => {
-  const plain = { ...C.q("Plain", 1, 3, "", "", null, true), id: "p" }, old = { ...C.q("Old", 1, 3, "", "", null, true), id: "o" };
-  assert.equal(C.isConsent(plain), false);
-  /* no tick yet: a consent set ticks it, any other category does not */
-  assert.equal(C.normConfig({ questions: [{ ...old }] }, "consent").questions[0].consent, true);
-  assert.equal(C.normConfig({ questions: [{ ...old }] }, "generic").questions[0].consent, false);
-  assert.equal(C.normConfig({ questions: [{ ...old, consent: false }] }, "consent").questions[0].consent, false);
-  assert.equal(C.normConfig({ questions: [{ ...old, consent: true }] }, "generic").questions[0].consent, true);
-  assert.equal(C.normConfig({ questions: [{ ...old }] }).questions[0].consent, undefined); // category unknown: left alone
+/* ============ consent questions, and the plain traffic lights that became multiple choice ============ */
+test("migration: an old traffic light with a consent tick, or in a consent set, is a consent question; a plain one a multiple choice with required comments", () => {
+  const old = { ...C.q("Old", 1, 3, "", "", null, true), kind: "traffic", id: "o", options: ["Yes", "Hmm", "No"] };
+  const k = (qu, cat) => C.normConfig({ questions: [{ ...qu }] }, cat).questions[0];
+  assert.equal(k(old, "consent").kind, "consent"); assert.equal(k(old, "consent").consent, undefined, "no tick any more");
+  assert.equal(k({ ...old, consent: true }, "generic").kind, "consent");
+  assert.equal(k(old).kind, "consent", "category unknown: a consent question, as nearly all were");
+  for (const plain of [k(old, "generic"), k({ ...old, consent: false }, "consent")]) {
+    assert.equal(plain.kind, "options"); assert.equal(plain.id, "o"); assert.deepEqual(plain.options, ["Yes", "Hmm", "No"]); assert.equal(plain.max, 3);
+    assert.deepEqual(plain.comment, { ask: "some", options: [2, 3], required: true, prompt: "" }); assert.equal(plain.consent, undefined); }
+  /* its answers and comments stay as they were */
+  const plain = k(old, "generic"), votes = { a: { round: 1, t: 1, answers: { o: 3 }, texts: { o: "Too costly" } }, b: { round: 1, t: 2, answers: { o: 2 } }, c: { round: 1, t: 3, answers: { o: 1 }, texts: { o: "stale" } } };
+  assert.deepEqual(Object.values(votes).map(v => C.validAns(v, plain)), [3, null, 1], "a required comment not yet in: the answer does not count");
+  assert.deepEqual(C.answerComments(votes, plain, "no"), [{ v: 3, text: "Too costly" }], "a text on an answer that asks for none is left out");
   /* files */
-  assert.equal(C.exportQ({ ...old, consent: true }).consent, true);
-  assert.equal(C.qFromObj({ text: "x", kind: "traffic", consent: true }).consent, true);
-  assert.equal(C.qFromObj({ text: "x", kind: "traffic" }).consent, undefined);
-  assert.deepEqual(C.csvToQuestions("text,type,consent\nA,traffic,yes\nB,traffic,no\nC,traffic,").map(q => q.consent), [true, false, undefined]);
-  assert.equal(C.shapeQuestion({ ...old, consent: true }, "traffic").consent, true);
-  /* a mixed set: only the ticked one is a proposal with a light and actions */
-  const ticked = { ...C.q("Ticked", 1, 3, "", "", null, true), id: "t", consent: true };
-  const cfg = { questions: [plain, ticked] }, v = (a, b) => ({ round: 1, t: 1, answers: { p: a, t: b }, texts: { p: "why", t: "why" } });
-  const votes = { x: v(3, 3), y: v(1, 2) };
-  const rows = C.consentRows(cfg, {}, votes, "no");
-  assert.deepEqual(rows.map(r => [r.consent, r.status]), [[false, undefined], [true, "red"]]);
-  assert.deepEqual(C.consentTotals(rows), { green: 0, yellow: 0, red: 1, none: 0 });
-  assert.deepEqual(C.actionGroups(cfg, {}, votes, "no", {}).map(g => g.id), ["t"]);
-  const p = C.resultsPayload({ cfg, ses: { round: 1 }, votes, now: 1000, meta: { name: "S", category: "generic" } });
-  assert.equal(p.questions[0].consent, false); assert.equal(p.questions[0].status, undefined); assert.equal(p.questions[1].status, "red");
-  assert.match(C.consentMarkdown(p), /\| 2 \| Ticked \| red/); assert.doesNotMatch(C.consentMarkdown(p), /\| Plain \|/);
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic", consent: true }).kind, "consent");
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic" }).kind, "consent");
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic" }, "generic").kind, "options");
+  assert.equal(C.qFromObj({ text: "x", kind: "traffic", consent: false }).kind, "options");
+  assert.deepEqual(C.csvToQuestions("text,type,consent\nA,traffic,yes\nB,traffic,no\nC,traffic,\nD,consent,").map(C.kindOf), ["consent", "options", "consent", "consent"]);
+  assert.deepEqual(C.exportQ(tl("P")), { text: "P", kind: "consent", options: C.TL_LABELS });
+  assert.equal(C.parseQuestionsFile([{ text: "x", kind: "traffic" }], "generic").questions[0].kind, "options");
+  /* an old results file: a plain traffic light stays out of the outcome */
+  assert.deepEqual(C.reviveOutcome({ questions: [{ id: "a", kind: "traffic", consent: false, status: "red" }, { id: "b", kind: "consent", status: "red" }, { id: "c", kind: "traffic", status: "red" }] }).a, undefined);
+  assert.equal(C.reviveQuestion({ id: "q", text: "x", kind: "traffic" }, 0, "generic").kind, "options");
+});
+
+test("multiple choice comments: off by default, after every answer or some, optional or required", () => {
+  const base = C.q("Pick", 1, 3, "", "", ["A", "B", "C"]);
+  assert.equal(base.comment, undefined); assert.equal(C.hasComments(base), false); assert.equal(C.commentAsk(base, 1), "");
+  const all = { ...base, id: "q", comment: C.normComment({ ask: "all" }, 3) }, some = { ...base, id: "q", comment: C.normComment({ ask: "some", options: [3, 2, 9, "x"], required: true, prompt: " Why? " }, 3) };
+  assert.deepEqual(all.comment, { ask: "all", options: [], required: false, prompt: "" });
+  assert.deepEqual(some.comment, { ask: "some", options: [2, 3], required: true, prompt: "Why?" }, "numbers sorted, unknown options dropped");
+  assert.deepEqual([1, 2, 3, 4].map(a => C.commentAsk(all, a)), ["optional", "optional", "optional", ""]);
+  assert.deepEqual([1, 2, 3].map(a => C.commentAsk(some, a)), ["", "required", "required"]);
+  assert.equal(C.commentPrompt({}, all), C.COMMENT_PROMPT); assert.equal(C.commentPrompt({}, some), "Why?");
+  assert.equal(C.commentPrompt({ tlYellow: "Concern?" }, tl("P"), 2), "Concern?");
+  /* an optional comment never holds the answer back; a required one does until it is in */
+  const v = (a, t) => ({ round: 1, t: 1, answers: { q: a }, ...(t != null ? { texts: { q: t } } : {}) });
+  assert.equal(C.validAns(v(2), all), 2); assert.equal(C.validAns(v(2), some), null); assert.equal(C.validAns(v(2, " "), some), null); assert.equal(C.validAns(v(2, "ok"), some), 2); assert.equal(C.validAns(v(1), some), 1);
+  /* still writing: a required comment not sent, or the typing flag */
+  const votes = { a: v(2), b: v(1), c: { ...v(1, "x"), typing: { q: NOW - 1000 } }, d: v(3, "done") };
+  assert.equal(C.commentWriting(votes, some, NOW), 1); assert.equal(C.commentWriting(votes, all, NOW), 1, "optional: only who is typing");
+  /* the editor: the setting goes with the question, is dropped for another type, and is checked */
+  assert.deepEqual(C.shapeQuestion({ ...some, options: ["A", "B"] }, "options").comment.options, [2], "an option that is gone loses its tick");
+  assert.equal(C.shapeQuestion(some, "scale").comment, undefined);
+  assert.equal(C.shapeQuestion({ ...base, comment: null }, "options").comment, undefined);
+  assert.match(C.questionProblems([{ ...base, comment: { ask: "some", options: [] } }]).join(), /tick at least one answer/);
+  assert.deepEqual(C.questionProblems([some, all]), []);
+  /* files keep it */
+  assert.deepEqual(C.qFromObj(C.exportQ(some)).comment, some.comment);
+  assert.equal(C.exportQ(base).comment, undefined);
+  assert.deepEqual(C.csvToQuestions("text,type,options,comment,required\nP,options,A|B|C,2|3,yes\nQ,options,A|B,all,\nR,options,A|B,,\n").map(q => q.comment),
+    [{ ask: "some", options: [2, 3], required: true, prompt: "" }, { ask: "all", options: [], required: false, prompt: "" }, undefined]);
+  /* from the database: an array that came back as an object, and a comment on a type that has none */
+  assert.deepEqual(C.normConfig({ questions: [{ ...some, comment: { ...some.comment, options: { 0: 3 } } }, { ...C.qOpen("o"), comment: { ask: "all" } }] }).questions.map(q => q.comment),
+    [{ ask: "some", options: [3], required: true, prompt: "Why?" }, undefined]);
+});
+
+test("multiple choice comments: what the room sees and what is exported", () => {
+  const qu = { ...C.q("Pick", 1, 3, "", "", ["A", "B", "C"]), id: "q", comment: { ask: "some", options: [3], required: false, prompt: "" } };
+  const votes = { x: { round: 1, t: 1, answers: { q: 3 }, texts: { q: "Because C" } }, y: { round: 1, t: 2, answers: { q: 1 }, texts: { q: "left over" } }, z: { round: 1, t: 3, answers: { q: 3 } } };
+  const shown = Object.values(C.shownVotes({ questions: [qu] }, { phase: "summary", round: 1 }, votes, "no"));
+  assert.deepEqual(shown.map(d => d.texts ? d.texts.q : null).sort(), ["Because C", null, null], "only the comment that was asked for goes along");
+  const p = C.resultsPayload({ cfg: { questions: [qu] }, ses: { round: 1 }, votes, now: NOW, meta: { name: "S", category: "generic" } });
+  assert.deepEqual(p.questions[0].comment, qu.comment); assert.deepEqual(p.questions[0].comments, [{ v: 3, text: "Because C", option: "C" }]);
+  assert.deepEqual(p.answers.map(r => r.texts), [{ q: "Because C" }, {}, {}]);
+  assert.ok(C.resultsCSV(p).includes('"R01",1,"Pick",3,"C","Because C"'));
 });

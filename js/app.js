@@ -217,11 +217,13 @@ function sumNote(r){ const qu=r.qu;
   if(isWeights(qu)){ const ws=C.weightStats(currentRoundVotes(),qu); return `weights, ${qu.options.length} options${ws.n?` · highest: ${esc(ws.items[0].label)} (${fmt(ws.items[0].mean,0)}% on average)`:""}`; }
   if(isVoter(qu)){ const vs=C.voteStats(currentRoundVotes(),qu); const nv=qu.votes||C.VOTES_DEFAULT; return `voter, ${nv} ${nv===1?"vote":"votes"} each${vs.n?` · most votes: ${esc(vs.items[0].label)} (${vs.items[0].votes})`:""}`; }
   if(isDilemma(qu)){ const ds=C.dilemmaStats(currentRoundVotes(),qu); return `dilemma, ${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))} · mean confidence ${fmt(ds.mean)}`:""}`; }
-  return isOpt(qu) ? `${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))}`:""}` : `scale ${qu.min}–${qu.max}`; }
+  if(isOpt(qu)){ const nc=C.hasComments(qu) ? C.answerComments(currentRoundVotes(),qu).length : 0;
+    return `${qu.options.length} options${r.st.n?` · most chosen: ${esc(optLabel(qu,r.st.mode))}`:""}${nc?` · ${nc} ${nc===1?"comment":"comments"}`:""}`; }
+  return `scale ${qu.min}–${qu.max}`; }
 function sumScore(r){ if(!r.st.n || isOpen(r.qu) || isList(r.qu)) return -1; return isOpt(r.qu) ? r.st.counts[r.st.mode]/r.st.n : r.st.mean/r.qu.max; }
 function sumMetric(r){ if(!r.st.n) return "–"; if(isOpen(r.qu) || isList(r.qu)) return `${r.st.n}<small> ${r.st.n===1?"answer":"answers"}</small>`; return isOpt(r.qu) ? `${r.st.counts[r.st.mode]}<small> /${r.st.n}</small>` : `${fmt(r.st.mean)}<small> /${r.qu.max}</small>`; }
-function trafficTable(Q, curId, allShown, pick, plainOnly){
-  const ses=S.ses, rows=Q.map((qu,i)=>({qu,i})).filter(r=>isTraffic(r.qu) && !(plainOnly && C.isConsent(r.qu)));
+function trafficTable(Q, curId, allShown){
+  const ses=S.ses, rows=Q.map((qu,i)=>({qu,i})).filter(r=>isTraffic(r.qu));
   if(!rows.length) return "";
   const body=rows.map(({qu,i})=>{
     const vals=answersFor(qu.id), n=vals.length, st=stats(vals,1,3); st.counts=st.counts||{1:0,2:0,3:0}; // no votes yet: stats() returns no counts
@@ -230,7 +232,7 @@ function trafficTable(Q, curId, allShown, pick, plainOnly){
     if(!shown) cell=`<span class="tl-hid">${qu.id===curId?`${n} answered, hidden until you reveal`:"not shown yet"}</span>`;
     else cell=`<div class="tl-bar">${[1,2,3].map(v=>st.counts[v]?`<i style="--c:${TL_COLORS[v-1]};flex-grow:${st.counts[v]}"></i>`:"").join("")}</div>
       <div class="tl-cnt">${[1,2,3].map(v=>`<span style="--c:${TL_COLORS[v-1]}" title="${esc(tx(qu.options[v-1]))}">${st.counts[v]||0}</span>`).join("")}${n?`<small class="meta">${n} answers</small>`:""}</div>`;
-    return `<tr class="${qu.id===curId?"cur":""}${pick?" pick":""}"${pick?` data-act="tlSel" data-q="${esc(qu.id)}" title="Show details"`:""}><td class="n">${i+1}</td><td>${esc(tx(qu.text))}</td><td class="r">${cell}</td></tr>`; }).join("");
+    return `<tr class="${qu.id===curId?"cur":""}"><td class="n">${i+1}</td><td>${esc(tx(qu.text))}</td><td class="r">${cell}</td></tr>`; }).join("");
   return `<div class="card" style="padding:18px 20px"><table class="tl-table"><thead><tr><th>#</th><th>Statement</th><th>${esc(((Q.find(isTraffic)||{}).options||TL_LABELS).join(" / "))}</th></tr></thead><tbody>${body}</tbody></table><div class="tl-pager" hidden></div></div>`;
 }
 function miniStrip(qu, vals){ if(isOpen(qu) || isList(qu)) return `<div class="mini" style="visibility:hidden"></div>`;
@@ -252,7 +254,7 @@ function saveResults(payload, meta, kind){ const base=`${fileBase(meta)}-${C.sta
 function currentPayload(){ return C.resultsPayload({setId:S.setId, meta:S.meta, title:header(), named:namedMode(), category:catNow(), cfg:S.cfg, ses:S.ses, votes:S.votes, actions:shownActions(), now:Date.now()}); }
 function exportActionsMD(){ download(`${fileBase(S.meta)}-actions-${C.stamp(Date.now())}.md`, C.actionsMarkdown(currentPayload()), "text/markdown;charset=utf-8"); }
 function exportMD(){ download(`${fileBase(S.meta)}-${C.stamp(Date.now())}.md`, C.consentMarkdown(currentPayload()), "text/markdown;charset=utf-8"); }
-/* the consent workflow runs for the traffic lights that have it ticked, in any category */
+/* the consent workflow runs for every consent question, in any category */
 function hasConsent(){ return !!S.cfg && S.cfg.questions.some(C.isConsent); }
 function mdBtn(){ return (hasConsent() && S.ses.outcome && Object.keys(S.ses.outcome).length) ? `<button class="btn ghost" data-act="expMD">Export as Markdown</button>` : ""; }
 function exportJSON(){ saveResults(currentPayload(), S.meta, "json"); }
@@ -271,7 +273,7 @@ async function exportSet(id, kind){ const meta=metaOf(id); if(!meta) return;
 async function importResults(text, fname){
   let p=null; try{ p=JSON.parse(text); }catch(e){ alert("That file is not valid JSON."); return; }
   if(!p || !Array.isArray(p.questions) || !p.questions.length){ alert("No questions found in that file. Load a JSON saved by Tally Room."); return; }
-  const qs=C.consentDefault(p.questions.map(C.reviveQuestion), (p.set&&p.set.category)||"generic"); // a file from before the tick: its consent set decides
+  const cat=(p.set&&p.set.category)||"generic", qs=p.questions.map((x,i)=>C.reviveQuestion(x,i,cat)); // a traffic light from before consent questions: its category decides
   const votes={};
   (Array.isArray(p.answers)?p.answers:[]).forEach((r,i)=>{ const a={};
     qs.forEach(qu=>{ const v=r && r.answers ? r.answers[qu.id] : null; if(Number.isFinite(v)) a[qu.id]=v; });
@@ -352,7 +354,7 @@ function phaseState(){ const ses=S.ses, Q=(S.cfg&&S.cfg.questions)||[], qu=Q[ses
   return ses.phase==="results" ? "closed" : ses.phase==="summary" ? "summary" : "lobby"; }
 /* jump straight to a question (one question at a time, and the results) */
 function qJumpHTML(){ const Q=S.cfg.questions; if(Q.length<3) return "";
-  return `<select id="qJump" class="q-jump" aria-label="Go to question">${Q.map((qu,i)=>`<option value="${i}" ${i===S.ses.current?"selected":""}>${i+1}. ${esc(tx(qu.text).slice(0,60))}${S.ses.revealed.includes(qu.id)?" ✓":""}</option>`).join("")}</select>`; }
+  return `<details class="menu q-go"><summary class="btn">Go to question</summary><div class="menu-list">${Q.map((qu,i)=>`<button data-act="goto" data-v="${i}" ${i===S.ses.current?'class="on" aria-current="true"':""}><span class="q-go-n">${i+1}</span><span class="q-go-t">${esc(tx(qu.text).slice(0,80))}</span>${S.ses.revealed.includes(qu.id)?`<span class="q-go-ok" title="Results shown">✓</span>`:""}</button>`).join("")}</div></details>`; }
 /* answering a question again after its results were shown: one question at a time reopens the question on screen,
    "answer all first" reopens every question (answers given so far stay) */
 function reopenBtn(){ return `<button class="btn" data-act="reopen" title="${S.cfg.mode==="live"?"Hide the results of this question again and let participants answer it":"Hide the results again and let participants answer all questions"}">Reopen for answers</button>`; }
@@ -370,7 +372,7 @@ function expiredHTML(){ const back = S.me.isHost ? `<button class="btn sm ghost"
 function hostHTML(){
   const ses=S.ses, cfg=S.cfg, Q=cfg.questions, ph=Q.length?ses.phase:"lobby"; const joined=joinedCount();
   const controls = `<a class="btn sm ghost" href="${esc(urlFor())}">Manage question sets</a>${fontCtl()}${ph!=="lobby"?`<button class="btn sm ghost" data-act="lobby">Back to lobby</button>`:""}<button class="btn sm ghost" data-act="config">Edit questions</button><button class="btn sm ghost" data-act="setSettings" data-id="${esc(S.setId)}">Settings</button><button class="btn sm ghost" data-act="asParticipant">View as participant</button>${signOutBtn()}`;
-  let main="", side=sideHTML();
+  let main="", bar="", side=sideHTML();
   if(ph==="lobby"){
     main=`<div class="card" style="padding:28px"><div class="eyebrow">${Q.length?"Ready to start":"No questions yet"} · ${esc(cap(S.meta.category))}</div><h1 style="font-size:clamp(26px,4vw,40px);margin-top:8px">${esc(header())}</h1>
       <p class="meta" style="margin:10px 0 22px">${Q.length} ${Q.length===1?"question":"questions"} · ${joined} ${joined===1?"person has":"people have"} joined. ${Q.length?"Share the QR code or link on the right.":"Add questions before you start."}</p>
@@ -378,15 +380,15 @@ function hostHTML(){
       <div class="controls" style="margin-top:22px">${Q.length?`<button class="btn primary" data-act="start">${cfg.mode==="live"?"Start with question 1":"Open all questions"}</button>`:`<button class="btn primary" data-act="config">Add questions</button>`}${Object.keys(S.votes).length&&!expired()?`<button class="btn ghost" data-act="reset">Clear previous answers</button>`:""}${exportBtns()}${mdBtn()}<button class="btn ghost" data-act="impPick">Open saved results</button><input type="file" id="impFile" accept=".json,application/json" style="display:none"><span class="spacer"></span>${expired()?"":`<button class="btn danger" data-act="hardReset">Reset session</button>`}</div></div>`;
   } else if(ph==="voting" && (cfg.mode==="live" || ses.revote)){
     const qu=Q[ses.current]; const vals=answersFor(qu.id); const revealed=ses.revealed.includes(qu.id), revoteOnly=!!ses.revote && cfg.mode==="batch";
+    bar=`<div class="controls q-ctrl">${revoteOnly?"":`<button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>`}
+        ${revealed?(revoteOnly?"":reopenBtn()):`<button class="btn primary" data-act="reveal">Reveal results</button>`}${editBtn(qu,revealed)}
+        ${revoteOnly?`<span class="meta">Everyone is voting again on this proposal. Reveal to return to the results.</span>`:(ses.current<Q.length-1?`<button class="btn ${revealed?"primary":""}" data-act="next">Next question →</button>`:`<button class="btn ${revealed?"primary":""}" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`)}${revoteOnly?"":qJumpHTML()}
+        <span class="spacer"></span><label class="meta" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="showLive" data-act="showLive" ${ses.showLive?"checked":""}> show answers as they come in</label></div>`;
     const held = ses.hold===qu.id && !revealed && !(S.ui.dlg && S.ui.dlg.type==="edit");
     main=`${held?`<div class="banner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px">Voting on this proposal is on hold.</span><button class="btn sm primary" data-act="holdOff">Open voting</button></div>`:""}<div class="card" style="padding:26px 26px 20px">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>
       <div class="progress" style="margin:20px 0 6px"><div class="bar"><i style="width:${joined?Math.round(100*vals.length/joined):0}%"></i></div><b>${vals.length} / ${joined} answered</b></div>${waitingHTML([qu])}</div>
       <div class="card chart">${revealed||ses.showLive ? resultHTML(qu) : `<div class="hidden-note"><div class="pulse"></div><div>Answers are hidden until you reveal them. <span class="meta">${vals.length} in so far.</span></div></div>`}</div>
-      ${isTraffic(qu)?trafficTable(Q,qu.id,false):""}${isTraffic(qu)&&(revealed||ses.showLive)?commentsHTML(qu):""}
-      <div class="controls">${revoteOnly?"":`<button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>`}
-        ${revealed?(revoteOnly?"":reopenBtn()):`<button class="btn primary" data-act="reveal">Reveal results</button>`}${editBtn(qu,revealed)}
-        ${revoteOnly?`<span class="meta">Everyone is voting again on this proposal. Reveal to return to the results.</span>`:(ses.current<Q.length-1?`<button class="btn ${revealed?"primary":""}" data-act="next">Next question →</button>`:`<button class="btn ${revealed?"primary":""}" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`)}${revoteOnly?"":qJumpHTML()}
-        <span class="spacer"></span><label class="meta" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="showLive" data-act="showLive" ${ses.showLive?"checked":""}> show answers as they come in</label></div>`;
+      ${isTraffic(qu)?trafficTable(Q,qu.id,false):""}${(revealed||ses.showLive)?commentsHTML(qu):""}`;
   } else if(ph==="voting" && cfg.mode==="batch"){
     const done = Object.values(currentRoundVotes()).filter(v=>Q.every(qu=>validAns(v,qu)!=null)).length;
     const total=Q.reduce((n,qu)=>n+answersFor(qu.id).length,0), expected=joined*Q.length;
@@ -398,29 +400,26 @@ function hostHTML(){
       <div class="controls" style="margin-top:18px"><button class="btn primary" data-act="startReveal">Start revealing results</button><button class="btn ghost" data-act="lobby">Back to lobby</button></div></div>`;
   } else if(ph==="results"){
     const qu=Q[ses.current]; const vals=answersFor(qu.id);
+    bar=`<div class="controls q-ctrl"><button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>
+        ${editBtn(qu,true)}${ses.current<Q.length-1?`<button class="btn primary" data-act="next">Next question →</button>`:`<button class="btn primary" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`}${qJumpHTML()}<span class="spacer"></span>${expired()||S.review?"":reopenBtn()}</div>`;
     main=`<div class="card" style="padding:26px 26px 20px">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div>
       <div class="card chart">${resultHTML(qu)}</div>
-      ${isTraffic(qu)?trafficTable(Q,qu.id,true)+commentsHTML(qu):""}
-      <div class="controls"><button class="btn" data-act="prev" ${ses.current===0?"disabled":""}>← Previous</button>
-        ${editBtn(qu,true)}${ses.current<Q.length-1?`<button class="btn primary" data-act="next">Next question →</button>`:`<button class="btn primary" data-act="summary">${hasConsent()?"Finish":"Show summary"}</button>`}${qJumpHTML()}<span class="spacer"></span>${expired()||S.review?"":reopenBtn()}</div>`;
+      ${isTraffic(qu)?trafficTable(Q,qu.id,true):""}${commentsHTML(qu)}`;
   } else if(ph==="summary" && hasConsent()){
     main=closingHTML();
   } else if(ph==="summary"){
     main=summaryHTML(true);
   }
-  return `<div class="wrap">${topbar(controls)}${reviewBanner()}${expiredBanner()}${S.ui.readonly?`<div class="banner" style="margin-bottom:12px">You can see this session but this account is not allowed to change it.</div>`:""}<div class="stage two"><div class="stage">${main}</div>${side}</div></div>`;
+  return `<div class="wrap">${topbar(controls)}${bar}${reviewBanner()}${expiredBanner()}${S.ui.readonly?`<div class="banner" style="margin-bottom:12px">You can see this session but this account is not allowed to change it.</div>`:""}<div class="stage two"><div class="stage">${main}</div>${side}</div></div>`;
 }
-/* the summary of every question without the consent workflow: plain traffic lights as a table, the rest best first.
+/* the summary of every question that is not a consent question, best first.
    On its own (controls = true) or as the Summary tab of the closing overview */
 function summaryHTML(controls){ const Q=S.cfg.questions;
   const rows = Q.map((qu,i)=>({qu,i,st:stats(answersFor(qu.id),qu.min,qu.max)}));
   const sorted=[...rows].filter(r=>!isTraffic(r.qu)).sort((a,b)=>sumScore(b)-sumScore(a));
-  const selQ=Q.find(x=>x.id===S.ui.sumSel && isTraffic(x) && !C.isConsent(x));
-  const tlT=trafficTable(Q,selQ?selQ.id:null,true,true,true);
-  const detail=selQ?`<div class="card" id="tl-detail" style="padding:26px 26px 20px"><div class="qnum">Question ${Q.indexOf(selQ)+1} of ${Q.length}</div><div class="qtext">${esc(tx(selQ.text))}</div></div><div class="card chart">${chartHTML(selQ,answersFor(selQ.id))}</div>${commentsHTML(selQ,true)}`:"";
   const ctl=controls?`<div class="controls" style="margin-top:18px"><button class="btn" data-act="gotoResults" data-v="0">Back to question 1</button><button class="btn ghost" data-act="lobby">Back to lobby</button>${exportBtns()}<span class="spacer"></span>${expired()?"":`<button class="btn danger" data-act="reset">Clear all answers</button>`}</div>`:"";
-  if(!sorted.length && !controls) return `${detail}${tlT}${tlT&&!selQ?`<div class="meta" style="margin:-6px 4px 0">Click a row for the detailed view.</div>`:""}`;
-  return `${detail}${tlT}${tlT&&!selQ?`<div class="meta" style="margin:-6px 4px 0">Click a row for the detailed view.</div>`:""}<div class="card" style="padding:26px"><div class="eyebrow">Summary</div>${sorted.length?`<h2 style="font-size:28px;margin-top:6px">${tlT||!controls?"Other questions":`All ${Q.length} questions`}, highest average or agreement first</h2>`:""}
+  if(!sorted.length && !controls) return "";
+  return `<div class="card" style="padding:26px"><div class="eyebrow">Summary</div>${sorted.length?`<h2 style="font-size:28px;margin-top:6px">${!controls?"Other questions":`All ${Q.length} questions`}, highest average or agreement first</h2>`:""}
     <div style="margin-top:14px">${sorted.map(r=>`<div class="sum-row"><div class="t">${esc(tx(r.qu.text))}<small>Q${r.i+1} · ${r.st.n} answers · ${sumNote(r)}</small></div>${miniStrip(r.qu,answersFor(r.qu.id))}<div class="m">${sumMetric(r)}</div>${sumVizHTML(r.qu)}</div>`).join("")}</div>${ctl}</div>`; }
 function qnumHTML(i, qu){ return `<div class="qnum">Question ${i+1} of ${S.cfg.questions.length}${(qu.rev||1)>1?` · version ${esc(qu.rev)}`:""}</div>`; }
 /* named sets: who still has to answer, behind a click so it is not on the projector by default */
@@ -603,7 +602,7 @@ function scaleHTML(qu, chosen){
   if(isOpt(qu)){
     for(let v=qu.min,i=0;v<=qu.max;v++,i++){ b+=`<button data-act="vote" data-q="${esc(qu.id)}" data-v="${v}" class="${chosen===v?"on":""}" style="--c:${qColor(qu,i,pts)};--sel-ink:${qInk(qu,i,pts)}" aria-pressed="${chosen===v}"><b>${v}</b><span>${esc(tx(qu.options[i]))}</span></button>`; }
     const again = (isTraffic(qu) && (qu.rev||1)>1 && !Number.isFinite(chosen)) ? `<div class="banner" style="margin-top:14px">The proposal was changed. Please vote again.</div>` : "";
-    return `${again}<div class="scale opts" style="grid-template-columns:1fr">${b}</div>${isTraffic(qu)?followUpHTML(qu,chosen):""}`;
+    return `${again}<div class="scale opts" style="grid-template-columns:1fr">${b}</div>${followUpHTML(qu,chosen)}`;
   }
   for(let v=qu.min,i=0;v<=qu.max;v++,i++){ b+=`<button data-act="vote" data-q="${esc(qu.id)}" data-v="${v}" class="${chosen===v?"on":""}" style="--c:${rampColor(i,pts)};--sel-ink:${selInk(i,pts)}" aria-pressed="${chosen===v}">${v}</button>`; }
   const cols = pts>6 ? Math.ceil(pts/2) : pts;
@@ -615,22 +614,26 @@ function myText(qu){ const k=txKey(qu.id); return String(S.ui.tx && S.ui.tx[k]!=
    next question. "Update answer" stays where it is, and so does the last question, with "All answered" under it */
 function pqAdvance(qid){ const Q=S.cfg.questions; if(S.ses.phase!=="voting" || S.cfg.mode!=="batch" || S.ses.revote || S.ui.pq==null) return false;
   if(!Q[S.ui.pq] || Q[S.ui.pq].id!==qid || S.ui.pq>=Q.length-1) return false; S.ui.pq++; return true; }
-function needsText(qu,chosen){ return isTraffic(qu) && (chosen===2||chosen===3) && !String(myVotes().texts?.[qu.id]||"").trim(); } // only a submitted comment counts
-/* the follow-up text of a yellow or red vote. It is sent only when the participant taps Submit, so the presenter never
-   reveals half a sentence; until then the presenter only hears that someone is writing (see TYPING_MS in core.js) */
+function needsText(qu,chosen){ return C.commentAsk(qu,chosen)==="required" && !String(myVotes().texts?.[qu.id]||"").trim(); } // only a submitted comment counts
+/* the comment on an answer: the follow-up of a yellow or red consent vote, or the comment a multiple choice asks for.
+   It is sent only when the participant taps Submit, so the presenter never reveals half a sentence; until then the
+   presenter only hears that someone is writing (see TYPING_MS in core.js) */
 const FU_PING=5000;
 let typingOff=false, lastPing={};
-function fuState(qid){ const k=txKey(qid), saved=String(myVotes().texts?.[qid]||""), draft = S.ui.tx && S.ui.tx[k]!=null ? S.ui.tx[k] : saved;
-  return !draft.trim() ? "req" : (draft===saved ? "sent" : "draft"); }
-function fuNoteText(st){ return st==="req" ? "Required: fill this in and tap Submit. Your vote counts once you have."
+/* req = required and empty; opt = optional and nothing written; draft = changed, not sent; sent = as sent */
+function fuState(qid){ const qu=S.cfg && S.cfg.questions.find(x=>x.id===qid), mine=myVotes(), ask=C.commentAsk(qu, mine.answers[qid]);
+  const k=txKey(qid), saved=String(mine.texts?.[qid]||""), draft = S.ui.tx && S.ui.tx[k]!=null ? S.ui.tx[k] : saved;
+  if(!draft.trim()) return ask==="required" ? "req" : (saved.trim() ? "draft" : "opt"); // an optional comment can be emptied and sent again
+  return draft===saved ? "sent" : "draft"; }
+function fuNoteText(st){ return st==="req" ? "Required: fill this in and tap Submit. Your answer counts once you have."
+  : st==="opt" ? "Optional. Type a comment and tap Submit to send it."
   : st==="draft" ? "Not sent yet. Tap Submit when you are finished."
   : `Sent to the presenter${C.isNamed(namedMode())?"":", anonymous"}. You can still change it and submit again.`; }
 function fuNote(qid){ const st=fuState(qid), m=document.getElementById("fus_"+qid), d=document.getElementById("fud_"+qid);
   if(m){ m.textContent=fuNoteText(st); m.classList.toggle("req", st==="req"); } if(d) d.disabled = st!=="draft"; }
-function followUpHTML(qu, chosen){
-  if(chosen!==2 && chosen!==3) return "";
+function followUpHTML(qu, chosen){ const ask=C.commentAsk(qu, chosen); if(!ask) return "";
   const k=txKey(qu.id), val = S.ui.tx && S.ui.tx[k]!=null ? S.ui.tx[k] : (myVotes().texts?.[qu.id]||""), st=fuState(qu.id);
-  return `<div class="tl-fu"><label for="fu_${esc(qu.id)}">${esc(tlPrompt(chosen))}</label><textarea class="tl-fu-in" id="fu_${esc(qu.id)}" data-q="${esc(qu.id)}" maxlength="600" rows="3" placeholder="Type your answer here">${esc(val)}</textarea>
+  return `<div class="tl-fu"><label for="fu_${esc(qu.id)}">${esc(C.commentPrompt(S.cfg,qu,chosen))}${ask==="optional"?` <span class="meta" style="font-weight:400">(optional)</span>`:""}</label><textarea class="tl-fu-in" id="fu_${esc(qu.id)}" data-q="${esc(qu.id)}" maxlength="600" rows="3" placeholder="Type your answer here">${esc(val)}</textarea>
     <div class="fu-foot"><small id="fus_${esc(qu.id)}" class="${st==="req"?"req":""}" role="status">${esc(fuNoteText(st))}</small><button class="btn sm" id="fud_${esc(qu.id)}" data-act="fuDone" data-q="${esc(qu.id)}" ${st==="draft"?"":"disabled"}>Submit</button></div></div>`;
 }
 /* tell the room that this device is typing, at most once per FU_PING. Under database rules from before this field the
@@ -646,13 +649,16 @@ function saveText(qid){ const val=(S.ui.tx||{})[txKey(qid)]; if(val==null || S.r
   delete lastPing[qid];
   const next=C.withoutTyping({...mine, round:S.ses.round, answers:{...mine.answers}, texts:{...(mine.texts||{}),[qid]:val}, t:(same && Number.isFinite(mine.t))?mine.t:Date.now()}, qid);
   putMine(next); write(()=>S.backend.setVotes(S.me.id,next)); fuNote(qid); }
+/* the comments on a question, per answer: yellow and red for a consent question, per option that asks for one for a multiple choice */
 function commentsHTML(qu, always){
-  if(!isTraffic(qu)) return "";
+  if(!C.hasComments(qu)) return "";
   const live=!S.review && !expired(), now=nowS(), rv=currentRoundVotes();
-  const cm=C.trafficComments(rv,qu,namedMode(),live?now:NaN), y=cm.filter(c=>c.v===2), r=cm.filter(c=>c.v===3), w=live?C.trafficWriting(rv,qu,now):0;
+  const cm=C.answerComments(rv,qu,namedMode(),live?now:NaN), w=live?C.commentWriting(rv,qu,now):0;
   if(!always && !cm.length && !w) return "";
-  const blk=(v,list,title)=>list.length?`<div><h3 style="--c:${TL_COLORS[v-1]}">${esc(title)} (${list.length})</h3><ul>${list.map(cmLi).join("")}</ul></div>`:(always?`<div><h3 style="--c:${TL_COLORS[v-1]}">${esc(title)} (0)</h3><p class="meta">No answers.</p></div>`:"");
-  return `<div class="card tl-cm">${blk(2,y,tlPrompt(2))}${blk(3,r,tlPrompt(3))}${w?`<p class="tl-wr" role="status">✎ ${w} ${w===1?"person is":"people are"} still writing</p>`:""}</div>`;
+  const tl=isTraffic(qu), n=qu.options.length, vals=tl ? [2,3] : qu.comment.ask==="all" ? qu.options.map((_,j)=>j+1) : (qu.comment.options||[]).filter(v=>v<=n);
+  const blk=v=>{ const list=cm.filter(c=>c.v===v), col=tl?TL_COLORS[v-1]:qColor(qu,v-1,n), title=tl?tlPrompt(v):optLabel(qu,v);
+    return list.length?`<div><h3 style="--c:${col}">${esc(title)} (${list.length})</h3><ul>${list.map(cmLi).join("")}</ul></div>`:(always?`<div><h3 style="--c:${col}">${esc(title)} (0)</h3><p class="meta">No answers.</p></div>`:""); };
+  return `<div class="card tl-cm">${tl?"":`<div class="eyebrow">Comments · ${esc(C.commentPrompt(S.cfg,qu))}</div>`}${vals.map(blk).join("")}${w?`<p class="tl-wr" role="status">✎ ${w} ${w===1?"person is":"people are"} still writing</p>`:""}</div>`;
 }
 /* named sets: "yes" asks for a name before anything else, "random" hands one out (see ensureName in bootSet) */
 function needName(){ const nm=namedMode(); if(S.review || !C.isNamed(nm)) return false; return !S.me.name || (nm==="yes" && S.ui.nameEdit); }
@@ -690,7 +696,7 @@ function participantHTML(){
     const qu=Q[ses.current]; const chosen=mine.answers[qu.id]; const revealed=ses.revealed.includes(qu.id);
     if(ses.hold===qu.id && !revealed) body=`<div class="card big-wait"><div class="pulse"></div>${qnumHTML(ses.current,qu)}<h2 style="font-size:24px">The presenter is refining this proposal</h2><p class="meta">Voting opens as soon as the new text is ready.</p></div>`;
     else body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div>${revealed?"":scaleHTML(qu,chosen)}</div>
-      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)||isList(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
+      ${revealed ? `<div class="card chart">${resultHTML(qu)}</div>` : (needsText(qu,chosen)?`<div class="toast wait">Required: write your comment above and tap Submit. Your answer counts once you have.</div>`:validAns(mine,qu)!=null?`<div class="toast">✓ Answer recorded${isOpen(qu)||isList(qu)?"":`: ${esc(optLabel(qu,chosen))}`}. You can change it until results are revealed.</div>`:`<div class="toast wait">${answerHint(qu)}</div>`)}`;
   } else if(ph==="voting" && cfg.mode==="batch"){
     /* small phones: one question per screen, at the participant's own pace */
     const ok=Q.map(qu=>validAns(mine,qu)!=null), done=ok.filter(Boolean).length;
@@ -699,7 +705,7 @@ function participantHTML(){
     body=`<div class="progress card" style="padding:14px 18px"><div class="bar"><i style="width:${Math.round(100*done/Q.length)}%"></i></div><b>${done} / ${Q.length}</b></div>
       <div class="card p-q"><div class="qnum">Question ${idx+1} of ${Q.length}</div><div class="qtext">${esc(tx(qu.text))}</div>${scaleHTML(qu,mine.answers[qu.id])}</div>
       <div class="controls" style="justify-content:space-between"><button class="btn" data-act="pqPrev" ${idx===0?"disabled":""}>← Previous</button>${last?"":`<button class="btn ${ok[idx]?"primary":""}" data-act="pqNext" ${ok[idx]?"":"disabled"}>Next →</button>`}</div>
-      ${done===Q.length?`<div class="toast">✓ All ${Q.length} answered. Your answers are saved; you can still go back and change them until the reveal starts.</div>`:(needsText(qu,mine.answers[qu.id])?`<div class="toast wait">Required: answer the follow-up question above and tap Submit. Your vote counts once you have.</div>`:`<div class="toast wait">${Q.length-done} to go. Answers save automatically.</div>`)}`;
+      ${done===Q.length?`<div class="toast">✓ All ${Q.length} answered. Your answers are saved; you can still go back and change them until the reveal starts.</div>`:(needsText(qu,mine.answers[qu.id])?`<div class="toast wait">Required: write your comment above and tap Submit. Your answer counts once you have.</div>`:`<div class="toast wait">${Q.length-done} to go. Answers save automatically.</div>`)}`;
   } else if(ph==="results"){
     const qu=Q[ses.current];
     body=`<div class="card p-q">${qnumHTML(ses.current,qu)}<div class="qtext">${esc(tx(qu.text))}</div></div><div class="card chart">${resultHTML(qu)}</div>${isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">${esc(myListWords(qu,mine))}</div>`:""}${!isOpen(qu)&&!isList(qu)&&validAns(mine,qu)!=null?`<div class="toast wait">You answered ${esc(optLabel(qu,mine.answers[qu.id]))}${isDilemma(qu)?`, confidence ${esc(mine.conf[qu.id])}`:""}.</div>`:""}`;
@@ -717,9 +723,9 @@ function qFieldsHTML(qu,i,cat){ const k=kindOf(qu), kinds=[...C.catRules(cat).ki
       <div class="field"><label for="q${p}lo${i}">Low end label</label><input type="text" id="q${p}lo${i}" data-q="${i}" data-k="${p}lo" value="${esc(tx(o.lo))}"></div><div class="field"><label for="q${p}hi${i}">High end label</label><input type="text" id="q${p}hi${i}" data-q="${i}" data-k="${p}hi" value="${esc(tx(o.hi))}"></div></div>`;
   let body="";
   if(k==="scale") body=scale(qu,"","Scale");
-  else if(k==="options") body=opts("Options, one per line (2 to 11)","Option A&#10;Option B&#10;Option C");
-  else if(k==="traffic") body=opts("Button labels for green, yellow, red (3 lines, optional)",esc(TL_LABELS.join("\n")).replace(/\n/g,"&#10;"))
-    +`<div class="field"><label class="meta" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="qcs${i}" data-q="${i}" data-k="consent" ${qu.consent?"checked":""} style="margin-top:3px"> <span><b style="color:var(--ink)">Consent workflow</b>: the presenter can edit the proposal and start a re-vote, its light is fixed when you move on, and Finish opens the closing overview with details, actions and the Markdown export.</span></label></div>`;
+  else if(k==="options") body=opts("Options, one per line (2 to 11)","Option A&#10;Option B&#10;Option C")+commentFieldsHTML(qu,i);
+  else if(k==="consent") body=opts("Button labels for green, yellow, red (3 lines, optional)",esc(TL_LABELS.join("\n")).replace(/\n/g,"&#10;"))
+    +`<div class="meta">Participants answer consent, concern or objection; a concern or objection asks for a comment (the follow-up questions above). The presenter can edit the proposal and start a re-vote, its light is fixed when you move on, and Finish opens the closing overview with details, actions and the Markdown export.</div>`;
   else if(k==="ranker") body=opts("Items to put in order, one per line (2 to 11)","Item A&#10;Item B&#10;Item C");
   else if(k==="weights") body=opts("Options to divide 100% over, one per line (2 to 11)","Option A&#10;Option B&#10;Option C");
   else if(k==="voter") body=opts("Items to vote on, one per line (2 to 11)","Item A&#10;Item B&#10;Item C")
@@ -729,19 +735,30 @@ function qFieldsHTML(qu,i,cat){ const k=kindOf(qu), kinds=[...C.catRules(cat).ki
   else if(k==="dilemma"){ const cf=qu.conf||C.DEFAULT_CONF; body=opts("The two options to choose between, one per line (exactly 2)","Option A&#10;Option B")
     +`<div class="field"><label for="qct${i}">Confidence question (answered together with the choice)</label><input type="text" id="qct${i}" data-q="${i}" data-k="ctext" value="${esc(tx(cf.text))}"></div>`+scale(cf,"c","Confidence scale"); }
   return `<div class="field"><label for="qk${i}">Type</label><select id="qk${i}" data-q="${i}" data-k="kind">${kinds.map(x=>`<option value="${x}" ${x===k?"selected":""}>${C.KIND_LABEL[x]}</option>`).join("")}</select></div>${body}`; }
+/* multiple choice: ask for a comment after every answer or after some, optional or required */
+function commentFieldsHTML(qu,i){ const c=qu.comment, on=!!c, ask=c?c.ask:"all", picked=new Set(c?c.options:[]), req=!!(c&&c.required);
+  const radio=(k,v,cur,label)=>`<label class="meta" style="display:flex;gap:8px;align-items:center"><input type="radio" name="${k}${i}" data-q="${i}" data-k="${k}" value="${v}" ${cur===v?"checked":""}> ${label}</label>`;
+  const optBoxes=(qu.options||[]).map((o,j)=>`<label class="meta" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-q="${i}" data-k="cmtOpt" data-o="${j+1}" ${picked.has(j+1)?"checked":""}> ${esc(tx(o))}</label>`).join("");
+  return `<div class="field"><label class="meta" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="qcm${i}" data-q="${i}" data-k="cmtOn" ${on?"checked":""}> <b style="color:var(--ink)">Ask for a comment</b></label>
+    ${on?`<div style="display:grid;gap:10px;margin:6px 0 0 26px">
+      <div><div class="meta" style="font-weight:700">Ask after</div>${radio("cmtAsk","all",ask,"every answer")}${radio("cmtAsk","some",ask,"only these answers:")}
+        ${ask==="some"?`<div style="margin-left:26px">${optBoxes||`<span class="meta">Add options first.</span>`}</div>`:""}</div>
+      <div><div class="meta" style="font-weight:700">The comment is</div>${radio("cmtReq","no",req?"yes":"no","optional")}${radio("cmtReq","yes",req?"yes":"no","required: the answer counts once the comment is submitted")}</div>
+      <div class="field" style="margin:0"><label for="qcp${i}">Question above the comment box</label><input type="text" id="qcp${i}" data-q="${i}" data-k="cmtPrompt" value="${esc(tx(c.prompt))}" placeholder="${esc(C.COMMENT_PROMPT)}" maxlength="200"></div>
+      <div class="meta">Participants type the comment and tap Submit when they are done.</div></div>`:""}</div>`; }
 function configHTML(){
-  const d=S.ui.draft, cat=S.meta?S.meta.category:"generic"; d.questions=C.consentDefault(d.questions, cat); // a new traffic light is ticked in a consent set
+  const d=S.ui.draft, cat=S.meta?S.meta.category:"generic";
   return `<div class="modal" id="modal"><div class="card" role="dialog" aria-label="Edit questions">
     <div style="display:flex;align-items:center;gap:10px"><h2 style="font-size:22px;flex:1">Questions</h2><button class="btn sm ghost" data-act="cfgClose">Close</button></div>
     <div class="field"><label>Mode</label><div class="seg"><button data-act="cfgMode" data-v="live" class="${d.mode==="live"?"on":""}">One question at a time</button><button data-act="cfgMode" data-v="batch" class="${d.mode==="batch"?"on":""}">Answer all first, then reveal</button></div></div>
-    ${cat==="consent"||d.questions.some(isTraffic)?`<div class="field"><label for="cfgTlY">Traffic light: follow-up question when someone answers yellow</label><input type="text" id="cfgTlY" value="${esc(d.tlYellow||TL_Q_YELLOW)}"></div>
-    <div class="field"><label for="cfgTlR">Traffic light: follow-up question when someone answers red</label><input type="text" id="cfgTlR" value="${esc(d.tlRed||TL_Q_RED)}"></div>`:""}
+    ${cat==="consent"||d.questions.some(isTraffic)?`<div class="field"><label for="cfgTlY">Consent questions: follow-up when someone answers concern (yellow)</label><input type="text" id="cfgTlY" value="${esc(d.tlYellow||TL_Q_YELLOW)}"></div>
+    <div class="field"><label for="cfgTlR">Consent questions: follow-up when someone answers objection (red)</label><input type="text" id="cfgTlR" value="${esc(d.tlRed||TL_Q_RED)}"></div>`:""}
     <div style="display:grid;gap:12px">${d.questions.map((qu,i)=>`<div class="qcard" data-i="${i}">
       <div class="head"><span class="qnum">Question ${i+1}</span><button class="btn sm ghost" data-act="qUp" data-i="${i}" ${i===0?"disabled":""} title="Move up">↑</button><button class="btn sm ghost" data-act="qDown" data-i="${i}" ${i===d.questions.length-1?"disabled":""} title="Move down">↓</button><button class="btn sm danger" data-act="qDel" data-i="${i}">Remove</button></div>
       <textarea data-q="${i}" data-k="text" id="qt${i}" placeholder="Statement or question">${esc(tx(qu.text))}</textarea>
       ${qFieldsHTML(qu,i,cat)}</div>`).join("")}</div>
-    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, traffic, dilemma, ranker, voter or weights; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>, for a voter <b>votes</b> and <b>multi</b> (yes to allow more votes on one item), and for a traffic light <b>consent</b> (yes or no; empty follows the category). Comma or semicolon both work.</div>
-    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"]}. Open: {"text","kind":"open"}. Traffic light: {"text","kind":"traffic","consent":true} (consent: the consent workflow; left out, it follows the category). Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Ranker: {"text","kind":"ranker","options":[…]}. Voter: {"text","kind":"voter","options":[…],"votes":3,"multi":false}. Weights: {"text","kind":"weights","options":[…]}. Types this set does not offer are skipped. With traffic-light questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
+    <div class="controls"><button class="btn" data-act="qAdd">+ Add question</button><span class="meta">${esc(C.catName(cat))} set: new questions start as ${C.KIND_NAME[C.catRules(cat).add]}.</span><button class="btn ghost" data-act="qAdd5">+ Add five (1–5, agree scale)</button><button class="btn ghost" data-act="csvPick">Import questions from CSV</button><input type="file" id="cfgCsv" accept=".csv,.txt,text/csv,text/plain" style="display:none"></div><div class="meta">CSV: one question per row, appended to the list. First column is the statement; with no other columns every row becomes a 1–5 scale question. Optional header columns: <b>text, type</b> (scale (default), options, open, consent, dilemma, ranker, voter or weights; types this set does not offer are skipped), <b>options</b> (separated by |), <b>min, max, lo, hi</b>, for a voter <b>votes</b> and <b>multi</b> (yes to allow more votes on one item), and for multiple choice <b>comment</b> (all, or the option numbers that ask for one, such as 2|3) and <b>required</b> (yes to require it). Comma or semicolon both work.</div>
+    <details id="cfgJsonBox" ${S.ui.jsonOpen?"open":""}><summary>Import / export as JSON</summary><div class="field" style="margin-top:10px"><textarea id="cfgJson" rows="8" style="font-family:ui-monospace,monospace;font-size:13px">${esc(S.ui.jsonText ?? questionsJSON(d))}</textarea><div class="meta">Numeric: {"text","min","max","lo","hi"}. Named options: {"text","options":["…","…"],"comment":{"ask":"all" or "some","options":[2,3],"required":false,"prompt":"…"}} (comment optional). Open: {"text","kind":"open"}. Consent: {"text","kind":"consent"}. Dilemma: {"text","kind":"dilemma","options":[…],"conf":{"text","min","max","lo","hi"}}. Ranker: {"text","kind":"ranker","options":[…]}. Voter: {"text","kind":"voter","options":[…],"votes":3,"multi":false}. Weights: {"text","kind":"weights","options":[…]}. Types this set does not offer are skipped. With consent questions the JSON is {"followUps":{"yellow":"…","red":"…"},"questions":[…]}; a plain list also works.</div><div class="controls"><button class="btn sm" data-act="cfgImport">Replace questions with this JSON</button></div></div></details>
     <div class="meta">Header, colour and expiry date are under Settings in the top bar. Changing a question's scale after people answered keeps their answers; removing a question drops its answers.</div>
     <div class="controls"><button class="btn primary" data-act="cfgSave">Save</button><button class="btn ghost" data-act="cfgClose">Cancel</button></div>
   </div></div>`;
@@ -751,15 +768,21 @@ function questionsJSON(d){ const qs=d.questions.map(exportQ);
 function readDraftFromDOM(){
   const d=S.ui.draft; const jb=document.getElementById("cfgJsonBox"); if(jb) S.ui.jsonOpen=jb.open; const jt=document.getElementById("cfgJson"); if(jt && jb && jb.open) S.ui.jsonText=jt.value;
   const ty=document.getElementById("cfgTlY"), tr=document.getElementById("cfgTlR"); if(ty) d.tlYellow=ty.value.trim(); if(tr) d.tlRed=tr.value.trim();
-  const CK={ctext:"text",cmin:"min",cmax:"max",clo:"lo",chi:"hi"}, picked={};
+  const CK={ctext:"text",cmin:"min",cmax:"max",clo:"lo",chi:"hi"}, picked={}, cm={};
   document.querySelectorAll("#modal [data-q][data-k]").forEach(el=>{ const i=+el.dataset.q, qu=d.questions[i]; if(!qu) return; const k=el.dataset.k;
     if(k==="options"){ qu.options=normOptions(el.value); return; }
     if(k==="kind"){ picked[i]=el.value; return; }
     if(k==="multi"){ qu.multi=el.checked; return; }
-    if(k==="consent"){ qu.consent=el.checked; return; }
+    if(k==="cmtOn"){ cm[i]=cm[i]||{}; cm[i].on=el.checked; return; }
+    if(k==="cmtAsk"||k==="cmtReq"){ if(el.checked){ cm[i]=cm[i]||{}; cm[i][k]=el.value; } return; }
+    if(k==="cmtOpt"){ cm[i]=cm[i]||{}; cm[i].opts=cm[i].opts||[]; if(el.checked) cm[i].opts.push(+el.dataset.o); return; }
+    if(k==="cmtPrompt"){ cm[i]=cm[i]||{}; cm[i].prompt=el.value; return; }
     if(CK[k]){ qu.conf={...(qu.conf||C.DEFAULT_CONF), [CK[k]]:(k==="cmin"||k==="cmax")?+el.value:el.value}; return; }
     qu[k] = (k==="min"||k==="max"||k==="maxLen"||k==="votes") ? +el.value : el.value; });
-  d.questions=C.consentDefault(d.questions.map((qu,i)=>C.shapeQuestion(qu, picked[i]||kindOf(qu))), S.meta?S.meta.category:"generic");
+  Object.entries(cm).forEach(([i,c])=>{ const qu=d.questions[+i]; if(!qu || c.on==null) return; const was=qu.comment||{}; // a box that is not on screen keeps its value
+    if(!c.on){ delete qu.comment; return; }
+    qu.comment={ask:c.cmtAsk||was.ask||"all", options:c.opts||was.options||[], required:c.cmtReq?c.cmtReq==="yes":!!was.required, prompt:c.prompt!=null?c.prompt:(was.prompt||"")}; });
+  d.questions=d.questions.map((qu,i)=>C.shapeQuestion(qu, picked[i]||kindOf(qu)));
 }
 
 /* ============ presenter sign-in (backlog G1) ============ */
@@ -1090,7 +1113,7 @@ function setDlgHTML(d){ const f={...d.f, ...(d.draft||{})}, isNew=!d.id, acc=C.n
     <div class="field"><label>Accent colour</label><div class="swatches">${C.ACCENT_PRESETS.map(([n,hex])=>`<button type="button" class="sw${hex===acc?" on":""}" data-act="dlgAccent" data-v="${hex}" style="background:${hex}" title="${n}" aria-label="${n}"></button>`).join("")}
       <label class="sw-custom">Other <input type="color" id="dlgColor" value="${acc.toLowerCase()}" aria-label="Pick another accent colour"></label></div></div>
     <div class="field"><label for="dlgCat">Category</label><select id="dlgCat">${C.CATEGORIES.map(c=>`<option value="${c}" ${f.category===c?"selected":""}>${cap(c)}</option>`).join("")}</select>
-      <div class="meta">Decides which question types the set offers and what "+ Add question" creates. Generic offers every type. The others offer scale, multiple choice and open, plus their own: Consent the traffic light (with editing of proposals and a closing overview), Dilemma the dilemma question (a choice between two options, plus confidence), Ranker the ranker (put items in order), Voter the voter (spread a number of votes over items), Weights the weights question (divide 100% over options).</div></div>
+      <div class="meta">Decides which question types the set offers and what "+ Add question" creates. Generic offers every type. The others offer scale, multiple choice and open, plus their own: Consent the consent question (a traffic light, with editing of proposals and a closing overview), Dilemma the dilemma question (a choice between two options, plus confidence), Ranker the ranker (put items in order), Voter the voter (spread a number of votes over items), Weights the weights question (divide 100% over options).</div></div>
     <div class="field"><label for="dlgNamed">Named respondents</label><select id="dlgNamed">${[["no","No: participants answer anonymously"],["yes","Yes: participants type their name"],["random","Random: each participant gets a name such as k1"]].map(([val,l])=>`<option value="${val}" ${(f.named||"no")===val?"selected":""}>${l}</option>`).join("")}</select>
       <div class="meta">With Yes or Random the presenter sees the name with comments and open answers, and in the exports.</div></div>
     ${!isNew && C.canControl(f, meNow()) ? `<div class="field"><label for="dlgVis">Visible to other users</label><select id="dlgVis"><option value="private" ${f.visibility!=="public"?"selected":""}>Private: not listed for other users</option><option value="public" ${f.visibility==="public"?"selected":""}>Public: every user can view the questions and duplicate the set</option></select>
@@ -1111,9 +1134,9 @@ async function saveSetDlg(){ const d=S.ui.dlg, g=id=>document.getElementById(id)
     if(d.id && fields.category!==d.f.category){ // a set can only move to a category that offers all its question types
       const qs=(S.route==="set" && S.cfg && !S.review) ? S.cfg.questions : C.normConfig((await S.be.readPoll(d.id)).config).questions;
       const bl=C.categoryBlockers(fields.category, qs); if(bl.length){ alert(C.blockerMessage(fields.category, bl)); return; }
-      /* leaving the consent category: old proposals without a tick keep the workflow, so write the tick down first */
-      if(d.f.category==="consent"){ const cur=(S.route==="set" && S.setId===d.id && S.cfg && !S.review) ? S.cfg : C.normConfig((await S.be.readPoll(d.id)).config, "consent");
-        if(cur.questions.some(isTraffic)) await S.be.poll(d.id).setConfig({...cur, questions:C.consentDefault(cur.questions,"consent")}); } }
+      /* leaving the consent category: old traffic lights without a consent tick are consent questions there, so store them as such first */
+      if(d.f.category==="consent"){ const raw=(await S.be.readPoll(d.id)).config, qs=raw&&raw.questions?Object.values(raw.questions):[];
+        if(qs.some(qu=>qu && qu.kind==="traffic")) await S.be.poll(d.id).setConfig(C.normConfig(raw, "consent")); } }
     if(d.id && fields.named!==(d.f.named||"no")){ // changing who is named while people are in the set
       const poll=await S.be.readPoll(d.id), votes=poll.votes||{}, n=Object.values(votes).filter(C.hasAnswers).length;
       if(n && !(await ask(fields.named==="no" ? `${n} ${n===1?"person has":"people have"} answered. Their names are removed and no longer shown or exported. Continue?`
@@ -1122,10 +1145,10 @@ async function saveSetDlg(){ const d=S.ui.dlg, g=id=>document.getElementById(id)
       if(fields.named==="no"){ const pp=S.be.poll(d.id); if(pp.dropNames) await pp.dropNames(); } } // the names list and what is shown go too; an open presenter screen republishes without names
     if(d.id){ await S.be.patchMeta(d.id, {...fields, joinUrl:g("dlgJoin")?g("dlgJoin").value.trim():"", updatedAt:now}); closeDlg(); return; }
     const id=await freshSetId(name), imp=d.imported, cfg=C.emptyConfig();
-    if(imp){ const f=C.filterForCategory(fields.category, imp.questions), msg=C.skippedMessage(fields.category, f.skipped);
+    if(imp){ const f=C.filterForCategory(fields.category, imp.raw ? C.parseQuestionsFile(imp.raw, fields.category).questions : imp.questions), msg=C.skippedMessage(fields.category, f.skipped);
       if(msg && !(await ask("Create the set without them?\n\n"+msg, {ok:"Create the set"}))) return;
       const probs=C.questionProblems(f.kept); if(probs.length){ alert("This file cannot be used as it is.\n\n"+probs.join("\n")); return; }
-      cfg.questions=C.consentDefault(f.kept, fields.category); cfg.tlYellow=imp.tlYellow; cfg.tlRed=imp.tlRed; if(imp.set && imp.set.mode) cfg.mode=imp.set.mode; }
+      cfg.questions=f.kept; cfg.tlYellow=imp.tlYellow; cfg.tlRed=imp.tlRed; if(imp.set && imp.set.mode) cfg.mode=imp.set.mode; }
     await S.be.createSet(id, C.newMeta({...fields, owner:S.me.id}, now), {config:cfg, session:{...DEFAULT_SESSION}}); // private, and owned by who makes it
     location.href=urlFor({set:id, edit:true});
   }catch(e){ alert("Saving failed: "+(e&&e.message||e)); } }
@@ -1224,7 +1247,7 @@ function viewDlgHTML(d){ const m=metaOf(d.id); if(!m) return `<p class="meta">Th
     if(k==="open") return `up to ${qu.maxLen||C.OPEN_MAX} characters`;
     if(k==="scale") return `${qu.min} to ${qu.max}${tx(qu.lo)||tx(qu.hi)?` (${tx(qu.lo)||qu.min} … ${tx(qu.hi)||qu.max})`:""}`;
     const cf=k==="dilemma" ? C.normConf(qu.conf) : null;
-    return (qu.options||[]).map(o=>tx(o)).join(" / ")+(cf?`; confidence ${cf.min} to ${cf.max}`:"")+(k==="traffic"&&qu.consent?"; consent workflow":"")+(k==="voter"?`; ${qu.votes||C.VOTES_DEFAULT} votes each${qu.multi?", more than one per item allowed":", one per item"}`:""); };
+    return (qu.options||[]).map(o=>tx(o)).join(" / ")+(cf?`; confidence ${cf.min} to ${cf.max}`:"")+(k==="options"&&qu.comment?`; asks for ${qu.comment.required?"a required":"an optional"} comment${qu.comment.ask==="some"?` after ${qu.comment.options.map(v=>tx(qu.options[v-1])).join(", ")}`:""}`:"")+(k==="voter"?`; ${qu.votes||C.VOTES_DEFAULT} votes each${qu.multi?", more than one per item allowed":", one per item"}`:""); };
   const qs=d.cfg ? d.cfg.questions : null;
   return `<p class="meta" style="margin:0">Read-only${head&&head!==tx(m.name)?` · Header: ${esc(head)}`:""} · ${esc(cap(m.category))} · ${named} · Owner: ${esc(userName(m.owner))}</p>
     ${d.err ? `<div class="banner">The questions of this set could not be read.</div>`
@@ -1288,6 +1311,7 @@ app.addEventListener("click", e=>{
     case "home": if(S.route==="home" && !e.metaKey && !e.ctrlKey && !e.shiftKey){ e.preventDefault(); S.ui.homeTab="sets"; S.ui.homeNote=""; S.ui.dlg=null; render(); } break;
     case "mode": setConfig({...S.cfg, mode:v}); break;
     case "start": setSession({phase:"voting", current:0, revealed:[], showLive:false}); break;
+    case "goto": { const i=clamp(+v||0,0,Q.length-1); if(i!==ses.current) setSession({current:i, ...outcomePatch([Q[ses.current]])}); else render(); break; }
     case "startReveal": S.ui.tlPage=0; S.ui.sumSel=null; if(Q.every(isTraffic)) setSession({phase:"summary", current:0, revealed:Q.map(q=>q.id), ...outcomePatch(Q,true)}); else setSession({phase:"results", current:0, revealed:Q.map(q=>q.id)}); break;
     case "reveal": setSession({revealed:[...new Set([...ses.revealed, Q[ses.current].id])], revote:null, ...(ses.revote && S.cfg.mode==="batch" ? {phase:"results"} : {})}); break; // a re-vote in "answer all first" mode returns to the results
     case "next": { const c=Math.min(Q.length-1, ses.current+1); setSession({current:c, phase: ses.phase==="results"&&S.cfg.mode!=="live"?"results":"voting", ...outcomePatch([Q[ses.current]])}); break; } // one at a time: a question whose results were not shown yet opens for answers
@@ -1296,7 +1320,6 @@ app.addEventListener("click", e=>{
     case "prev": { const c=Math.max(0, ses.current-1); setSession({current:c}); break; }
     case "gotoResults": S.ui.tlPage=0; setSession({phase:S.cfg.mode==="live"?"voting":"results", current:+v||0}); break;
     case "summary": S.ui.sumSel=null; S.ui.tlPage=0; S.ui.closeTab=null; setSession({phase:"summary", ...outcomePatch(Q,true,Q[ses.current])}); break;
-    case "tlSel": S.ui.sumSel = (S.ui.sumSel===b.dataset.q) ? null : b.dataset.q; render(); document.getElementById("tl-detail")?.scrollIntoView({behavior:reduced?"auto":"smooth", block:"start"}); break;
     case "lobby": setSession({phase:"lobby", current:0}); break;
     case "showLive": setSession({showLive: b.checked}); break;
     case "impPick": document.getElementById("impFile")?.click(); break;
@@ -1331,7 +1354,7 @@ app.addEventListener("click", e=>{
       if(mine.answers[qid]!==val){ next=C.withoutTyping(next,qid); delete lastPing[qid]; }
       const vq=Q.find(x=>x.id===qid); if(isTraffic(vq) && (vq.rev||1)>1) next.revs={...(mine.revs||{}),[qid]:vq.rev}; // which version this answer is for
       putMine(next); render(); write(()=>S.backend.setVotes(S.me.id,next));
-      if(mine.answers[qid]!==val && isTraffic(Q.find(x=>x.id===qid)) && val!==1){ const box=document.getElementById("fu_"+qid); if(box){ box.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"}); try{ box.focus({preventScroll:true}); }catch(e){} } }
+      if(mine.answers[qid]!==val && C.commentAsk(Q.find(x=>x.id===qid),val)){ const box=document.getElementById("fu_"+qid); if(box){ box.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"}); try{ box.focus({preventScroll:true}); }catch(e){} } }
       break; }
     case "fuDone": saveText(b.dataset.q); render(); break;
     case "openSubmit": { const qid=b.dataset.q, val=String((S.ui.tx||{})[txKey(qid)] ?? "").trim(); if(!val) break; const mine=myVotes();
@@ -1435,11 +1458,10 @@ app.addEventListener("click", e=>{
 });
 app.addEventListener("change", e=>{ const inp=e.target;
   if(inp && inp.classList && inp.classList.contains("wt-in")){ wtApply(inp); return; }
-  if(inp && inp.id==="qJump"){ const Q=S.cfg.questions, i=clamp(+inp.value||0,0,Q.length-1); if(i!==S.ses.current) setSession({current:i, ...outcomePatch([Q[S.ses.current]])}); return; }
   if(inp && inp.classList && inp.classList.contains("act-in")){ const key=inp.dataset.key;
     if(inp.dataset.f==="none"){ actSet(key,"none",inp.checked); actSave(key); render(); } else { actSet(key,inp.dataset.f,inp.value); actSave(key,true); }
     return; }
-  if(inp && inp.dataset && inp.dataset.k==="kind" && S.ui.configOpen){ readDraftFromDOM(); render(); return; } // another type: other fields
+  if(inp && inp.dataset && ["kind","cmtOn","cmtAsk"].includes(inp.dataset.k) && S.ui.configOpen){ readDraftFromDOM(); render(); return; } // another type or comment setting: other fields
   if(inp && inp.id==="dlgFile"){ const f=inp.files&&inp.files[0]; inp.value=""; if(f) readSetFile(f); return; }
   if(inp && inp.id==="dlgColor"){ markSwatch(); return; }
   if(inp && inp.id==="cfgCsv"){ const f=inp.files&&inp.files[0]; inp.value=""; if(!f) return; const r=new FileReader(); r.onerror=()=>alert("Could not read that file.");
@@ -1471,6 +1493,10 @@ app.addEventListener("keydown", e=>{ if(e.key==="Enter" && e.target && e.target.
   if(e.key==="Enter" && e.target && e.target.classList && e.target.classList.contains("wt-in")){ e.preventDefault(); wtApply(e.target); e.target.select(); return; }
   if(e.key==="Enter" && e.target && e.target.id==="spEmail"){ e.preventDefault(); doResend(); return; }
   if(e.key!=="Escape") return; if(S.ui.dlg){ closeDlg(); return; } if(S.ui.configOpen){ S.ui.configOpen=false; S.ui.jsonText=null; render(); } });
+/* an open menu closes on a click outside it or on Escape; once closed, the screen catches up on what it held back */
+document.addEventListener("click", e=>{ document.querySelectorAll("details.menu[open]").forEach(m=>{ if(!m.contains(e.target)) m.removeAttribute("open"); }); });
+document.addEventListener("keydown", e=>{ if(e.key!=="Escape") return; const m=document.querySelector("details.menu[open]"); if(m){ m.removeAttribute("open"); m.querySelector("summary")?.focus(); } });
+app.addEventListener("toggle", e=>{ if(e.target && e.target.matches && e.target.matches("details.menu") && !e.target.open && !S.rendering) setTimeout(renderBg,0); }, true);
 app.addEventListener("toggle", e=>{ if(e.target && e.target.id==="cfgJsonBox") S.ui.jsonOpen=e.target.open; if(e.target && e.target.id==="waitBox" && !S.rendering) S.ui.waitOpen=e.target.open; }, true);
 document.addEventListener("keydown", e=>{ if(!S.me.isHost||S.route!=="set"||S.ui.configOpen||S.ui.dlg||S.ui.view==="participant") return; if(e.target.matches("input,textarea")) return;
   if(e.key==="ArrowRight"){ document.querySelector('[data-act="next"]:not([disabled])')?.click(); }

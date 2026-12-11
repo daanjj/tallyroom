@@ -354,5 +354,14 @@ a{color:var(--accent-text)}
 .wt-box{display:inline-flex;align-items:center;gap:4px;font-family:var(--display);font-weight:800;font-size:17px;color:var(--ink-2)}
 .wt-in{width:76px;height:44px;padding:0 8px;text-align:right;font:inherit;font-size:20px;color:var(--ink);border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2)}
 /* presenter: jump straight to a question */
-.q-jump{width:auto;max-width:260px;min-height:40px;padding:0 10px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px}
+/* the presenter's buttons for the question on screen: right under the menu bar, always in the same place,
+   and they stay in view while the results below are scrolled */
+.q-ctrl{position:sticky;top:0;z-index:15;margin:0 0 14px;padding:8px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+/* "Go to question": a list of every question, the one on screen marked */
+.q-go .menu-list{right:0;left:auto;width:min(440px,86vw);max-height:min(60vh,420px);overflow:auto}
+.q-go .menu-list button{display:flex;gap:10px;align-items:baseline;font-weight:500}
+.q-go .menu-list button.on{background:var(--surface-2);font-weight:700}
+.q-go-n{flex:none;min-width:1.6em;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.q-go-t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q-go-ok{flex:none;color:var(--ink-2)}
 .pill b{font-weight:800;color:var(--ink)}

@@ -76,7 +76,7 @@ function makeDemoBackend(isHost, role){
     db.sets.demo0001=C.newMeta({name:"Demo set", header:"Tally Room demo", category:"consent"}, now);
     db.polls.demo0001={ session:{...C.DEFAULT_SESSION}, config:{ mode:"live", tlYellow:"What is your concern, and what do you suggest?", tlRed:"What is your objection, and how could it be resolved?", questions:[
       C.q("This workshop is a good use of my time.",1,5,"Strongly disagree","Strongly agree"),
-      C.q("Which topic should we start with?",1,3,"","",["Strategy","Ways of working","Customers"]),
+      {...C.q("Which topic should we start with?",1,3,"","",["Strategy","Ways of working","Customers"]), comment:{ask:"all", options:[], required:false, prompt:""}},
       {...C.q("We adopt the proposal as written.",1,3,"","",null,true), options:["Consent","Concern","Objection"]},
       C.q("How confident are you that we will follow through?",1,7,"Not at all","Completely"),
       C.qOpen("What should we do differently next time?") ] } };
@@ -106,8 +106,9 @@ function makeDemoBackend(isHost, role){
     if(ses.phase==="voting"){ if(ses.hold) return; const qs = (cfg.mode==="live"||ses.revote) ? [cfg.questions[ses.current]].filter(Boolean) : cfg.questions;
       names.forEach((n,i)=>qs.forEach((qu,j)=>setTimeout(()=>{ if(((db.polls[id]||{}).session||{}).hold) return; const cur=get(n), v=(cur && cur.round===ses.round) ? {...cur, answers:{...(cur.answers||{})}} : {round:ses.round,answers:{}}; if(v.answers[qu.id]!=null && C.answerIsCurrent(v,qu.id,qu.rev)) return; // an edited proposal is voted on again
         const bias=(j%3===0?0.75:j%3===1?0.55:0.4); const r=(Math.random()+Math.random()+Math.random())/3; const val=Math.round(qu.min+(qu.max-qu.min)*C.clamp(r*1.1+bias*0.5-0.3,0,1));
-        v.answers[qu.id]=val; if(qu.kind==="traffic"){ if(v.texts){ v.texts={...v.texts}; delete v.texts[qu.id]; } if((qu.rev||1)>1) v.revs={...(v.revs||{}),[qu.id]:qu.rev}; }
-        if(qu.kind==="traffic" && val!==1){ v.texts={...(v.texts||{})}; v.texts[qu.id]=(val===2?"Demo concern from ":"Demo objection from ")+n; }
+        v.answers[qu.id]=val; if(C.isOpt(qu)){ if(v.texts){ v.texts={...v.texts}; delete v.texts[qu.id]; } if(C.isTraffic(qu) && (qu.rev||1)>1) v.revs={...(v.revs||{}),[qu.id]:qu.rev}; }
+        const ask=C.commentAsk(qu,val); // consent: yellow and red; multiple choice: a required comment always, an optional one now and then
+        if(ask==="required" || (ask==="optional" && i%2===0)){ v.texts={...(v.texts||{})}; v.texts[qu.id]=(C.isTraffic(qu) ? (val===2?"Demo concern from ":"Demo objection from ") : "Demo comment from ")+n; }
         if(qu.kind==="open"){ v.answers[qu.id]=1; v.texts={...(v.texts||{})}; v.texts[qu.id]="Demo answer from "+n+(i%3===0?", with a second line\nto show how longer answers wrap":""); }
         if(qu.kind==="ranker" || qu.kind==="voter" || qu.kind==="weights"){ const k=(qu.options||[]).length; v.answers[qu.id]=1; v.texts={...(v.texts||{})}; // earlier items tend to come out on top, with some noise
           const order=Array.from({length:k},(_,x)=>x+1).map(x=>({x, s:x+(Math.random()-0.5)*k*0.9})).sort((a,b)=>a.s-b.s).map(o=>o.x);
